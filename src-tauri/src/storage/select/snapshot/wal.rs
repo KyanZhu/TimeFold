@@ -2,6 +2,7 @@
 //! Use the bundled SQLite 3.45 format. This only validates evidence against
 //! SQLite's decision. Never apply, rewrite or truncate any frames ourselves.
 use super::*;
+mod index;
 use std::io::{Read, Seek, SeekFrom};
 
 fn be(b: &[u8]) -> u32 {
@@ -50,66 +51,35 @@ impl Evidence {
         ))
     }
 
-    fn index(&mut self, f: &mut fs::File) -> Result<Option<[u8; 48]>> {
-        self.shm = f.metadata()?.len() as i64;
-        if self.shm == 0 {
-            return Ok(None);
-        }
-        if self.shm < 32768 || self.shm % 32768 != 0 {
-            return self.reject("IndexSize");
-        }
-        f.rewind()?;
-        let mut h = [0; 48];
-        let mut second = [0; 48];
-        f.read_exact(&mut h)?;
-        f.read_exact(&mut second)?;
-        if h != second {
-            return self.reject("IndexHeader");
-        }
-        if h == [0; 48] {
-            let mut buf = [0; 4096];
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    return Ok(None);
-                }
-                if buf[..n].iter().any(|b| *b != 0) {
-                    return self.reject("IndexHeader");
-                }
-            }
-        }
-        if native(&h) != 3007000
-            || h[12] != 1
-            || checksum([0, 0], &h[..40], cfg!(target_endian = "big"))
-                != [native(&h[40..]), native(&h[44..])]
-        {
-            return self.reject("IndexHeader");
-        }
-        self.indexed = native(&h[16..]) as i64;
-        Ok(Some(h))
-    }
-
-    fn verify(&self, wal: &mut fs::File, index: Option<[u8; 48]>) -> Result<()> {
+    fn geometry(&self) -> Result<()> {
         if self.busy != 0 || self.frames < 0 || self.frames != self.copied {
             return self.reject("Checkpoint");
         }
         if !(512..=65536).contains(&self.page) || !self.page.is_power_of_two() {
             return self.reject("FrameSize");
         }
-        let stride = self.page + 24;
-        if self.wal == 0 && self.frames == 0 && self.indexed <= 0 {
-            return Ok(());
-        }
-        if self.wal == 0 && self.indexed > 0 {
-            return self.reject("IndexCommit");
-        }
-        if self.wal < 32 || (self.wal - 32) % stride != 0 {
+        if self.wal != 0 && (self.wal < 32 || (self.wal - 32) % (self.page + 24) != 0) {
             return self.reject("FrameSize");
         }
-        let count = (self.wal - 32) / stride;
-        if self.indexed >= 0 && self.frames != self.indexed {
+        Ok(())
+    }
+
+    // A previous commit can be a perfectly valid WAL ending. SQLite will
+    // reconstruct that same prefix on every copy. Require independent source
+    // evidence even at exact EOF, including when the WAL was emptied.
+    fn verify(&self, wal: &mut fs::File, h: [u8; 48]) -> Result<()> {
+        if self.frames != self.indexed {
             return self.reject("IndexCommit");
         }
+        if self.wal == 0 {
+            return if self.frames == 0 {
+                Ok(())
+            } else {
+                self.reject("IndexCommit")
+            };
+        }
+        let stride = self.page + 24;
+        let count = (self.wal - 32) / stride;
         if self.frames == 0 || self.frames as u64 > count {
             return self.reject("NoCommit");
         }
@@ -125,24 +95,17 @@ impl Evidence {
         wal.seek(SeekFrom::Start(32 + (self.frames as u64 - 1) * stride))?;
         wal.read_exact(&mut last)?;
         let mut chain = [be(&last[16..]), be(&last[20..])];
-        if let Some(h) = index {
-            let size = u16::from_ne_bytes([h[14], h[15]]);
-            if h[32..40] != header[16..24]
-                || h[13] != u8::from(big)
-                || (if size == 1 { 65536 } else { size as u64 }) != self.page
-                || native(&h[20..]) != be(&last[4..])
-                || [native(&h[24..]), native(&h[28..])] != chain
-            {
-                return self.reject("IndexCommit");
-            }
+        let size = u16::from_ne_bytes([h[14], h[15]]);
+        if h[32..40] != header[16..24]
+            || h[13] != u8::from(big)
+            || (if size == 1 { 65536 } else { size as u64 }) != self.page
+            || native(&h[20..]) != be(&last[4..])
+            || [native(&h[24..]), native(&h[28..])] != chain
+        {
+            return self.reject("IndexCommit");
         }
         if self.frames as u64 == count {
             return Ok(());
-        }
-        // Without independent evidence of the commit boundary, keep the
-        // original strict rule. Never classify a partial frame as padding.
-        if index.is_none() {
-            return self.reject("TailUnproven");
         }
         wal.seek(SeekFrom::Start(32 + self.frames as u64 * stride))?;
         let mut frame = vec![0; stride as usize];
@@ -196,21 +159,22 @@ impl Evidence {
 
 pub(super) fn check(
     conn: &Connection,
-    wal: &mut fs::File,
+    dir: &Path,
+    pair: &mut [(&str, fs::File)],
     shm: Option<&mut fs::File>,
 ) -> Result<()> {
+    let wal = &mut pair[1].1;
     let mut info = Evidence {
         wal: wal.metadata()?.len(),
-        shm: -1,
+        shm: match &shm {
+            Some(f) => f.metadata()?.len() as i64,
+            None => -1,
+        },
         page: 0,
         indexed: -1,
         frames: -1,
         copied: -1,
         busy: -1,
-    };
-    let index = match shm {
-        Some(f) => info.index(f)?,
-        None => None,
     };
     conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
     info.page = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
@@ -218,5 +182,16 @@ pub(super) fn check(
         conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
-    info.verify(wal, index)
+    // Collect SQLite counters even if the source index cannot be trusted.
+    info.geometry()?;
+    let Some(source) = shm else {
+        return info.reject("IndexAbsent");
+    };
+    let index = info.index(source, wal)?;
+    info.verify(wal, index.head)?;
+    info.bounds(source)?;
+    if index.rebuild {
+        info.corroborate(dir, pair, conn, source, index.head)?;
+    }
+    Ok(())
 }

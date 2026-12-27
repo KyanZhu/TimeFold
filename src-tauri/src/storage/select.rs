@@ -2,6 +2,8 @@
 //! copy may be activated when the original has a WAL.
 use super::*;
 mod snapshot;
+#[cfg(windows)]
+pub(super) use snapshot::check_closed_wal;
 
 const BUSY: &str = "Database in use. Quit other instances from the tray and retry / 数据库被占用，请从托盘退出其他实例后重试";
 const ACCESS: &str =
@@ -145,24 +147,6 @@ pub(super) fn conflict_error(error: AppError) -> String {
 }
 
 impl Storage {
-    // Reuse the guarded private SQLite view before the first writable open.
-    // With no recorded library we cannot safely establish its scratch roots.
-    #[cfg(windows)]
-    pub(super) fn check_startup_journals(root: &Path, storage: Option<&Self>) -> Result<()> {
-        for name in ["db.sqlite-journal", "db.sqlite-wal", "db.sqlite-shm"] {
-            if !root.join(name).try_exists()? {
-                continue;
-            }
-            let storage = storage.ok_or_else(|| AppError::Other("storageRecordsInvalid".into()))?;
-            let view = snapshot::open(storage, root)?;
-            view.conn
-                .execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
-            storage.inspect(&view.conn, storage.record.active.clone(), false)?;
-            break;
-        }
-        Ok(())
-    }
-
     // Only offer the startup escape hatch for an offline active library with
     // an intact journal and receipts. Never bootstrap during recovery.
     pub(super) fn recovery(control: &Path, preferred: &Path) -> Result<Self> {

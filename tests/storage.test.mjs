@@ -65,7 +65,16 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
       ['storageCopySpace', '释放空间', 'Free up space'],
       ['storageWalUnverified', 'WAL 日志', 'full WAL'],
       ['storageWalIndexSize', '索引长度异常', 'index size is unexpected'],
+      ['storageWalIndexAbsent', '缺少配套的 SHM 索引', 'no matching SHM index'],
+      ['storageWalIndexBlank', '较早的提交处被截断', 'earlier commit'],
       ['storageWalIndexHeader', '索引头不一致', 'index headers disagree'],
+      ['storageWalIndexSplit', '指向不同状态', 'two SHM headers conflict'],
+      ['storageWalIndexResidual', '仍有索引数据', 'index data remains'],
+      ['storageWalIndexEndian', '字节序', 'byte order'],
+      ['storageWalIndexVersion', '无法识别', 'Unrecognized SHM'],
+      ['storageWalIndexUninitialized', '初始化标记', 'initialization flag'],
+      ['storageWalIndexRebuild', '独立重建', 'independently rebuilt'],
+      ['storageWalIndexMap', '帧映射', 'frame map'],
       ['storageWalIndexCommit', '最后提交记录不一致', 'disagree on the last commit'],
       ['storageWalCheckpoint', '临时副本校验', 'checking the temporary database'],
       ['storageWalFrameSize', '完整的 SQLite 日志帧', 'complete SQLite frames'],
@@ -80,6 +89,18 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
       const problem = render({ failure: 'storageConflict:' + key });
       assert.ok(problem.includes(language === 'zh-CN' ? zh : en));
       assert.ok(!problem.includes(key));
+      if (key.startsWith('storageWalIndex')) {
+        const detail = 'TFW1 w=4169472 s=32768 p=4096 i=-1 f=26 c=26 b=0';
+        const entry = 'storageConflict:' + key + '|' + detail;
+        const markup = render({ failure: entry });
+        const inspection = language === 'zh-CN' ? '临时副本中合并 26 帧' : 'applied 26 WAL frames';
+        assert.ok(markup.includes(inspection));
+        assert.ok(!render({ failure: entry.replace('c=26', 'c=25') }).includes(inspection));
+        assert.ok(!render({ failure: entry.replace('b=0', 'b=1') }).includes(inspection));
+        assert.ok(markup.includes(key + ' ' + detail));
+        assert.ok(markup.includes(language === 'zh-CN' ? '复制诊断码' : 'Copy diagnostic code'));
+        assert.doesNotMatch(render({ failure: entry + '||private-name' }), /private-name|TFW1/);
+      }
     }
     const code = 'storageWalIndexCommit';
     const counters = 'TFW1 w=8272 s=32768 p=4096 i=2 f=0 c=0 b=0';

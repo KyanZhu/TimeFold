@@ -38,8 +38,7 @@ fn present(root: &Path, name: &str) -> Result<bool> {
     Ok(true)
 }
 
-pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
-    let db = guard(&root.join("db.sqlite"))?;
+fn sidecars(root: &Path) -> Result<(bool, bool)> {
     if present(root, "db.sqlite-journal")? {
         return fail(ROLLBACK);
     }
@@ -48,9 +47,35 @@ pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
     if shm && !wal {
         return fail(ORPHAN);
     }
+    Ok((wal, shm))
+}
+
+// For an existing library, before the first SQLite open. Callers must
+// serialize startup and pin the library identity across preflight and open.
+// The guards end here. This does not authorize activation or check the CAS.
+#[cfg(windows)]
+pub(in crate::storage) fn check_closed_wal(root: &Path) -> Result<()> {
+    let root = paths::directory(root)?;
+    let path = root.join("db.sqlite");
+    if !paths::plain(&path)?.is_file() {
+        return fail(ROOT);
+    }
+    let db = guard(&path)?;
+    let (wal, shm) = sidecars(&root)?;
+    if wal {
+        let view = isolated(None, &root, db, shm)?;
+        view.conn.execute_batch("PRAGMA query_only=ON")?;
+        transfer::database_hash(&view.conn)?;
+    }
+    Ok(())
+}
+
+pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
+    let db = guard(&root.join("db.sqlite"))?;
+    let (wal, shm) = sidecars(root)?;
     if wal {
         #[cfg(windows)]
-        return isolated(_storage, root, db, shm);
+        return isolated(Some(_storage), root, db, shm);
         // Other platforms lack the Windows deny-write/delete guarantee.
         #[cfg(not(windows))]
         return fail(JOURNAL);
@@ -75,8 +100,24 @@ pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
 }
 
 #[cfg(windows)]
-fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
+fn copy_input(input: &mut fs::File, path: &Path) -> Result<Vec<u8>> {
     use std::io::Seek;
+    input.rewind()?;
+    let mut output = fs::File::create_new(path)?;
+    if std::io::copy(input, &mut output)? != input.metadata()?.len() {
+        return fail(REPLACED);
+    }
+    drop(output);
+    input.rewind()?;
+    let hash = transfer::digest(input)?;
+    if transfer::digest(fs::File::open(path)?)? != hash {
+        return fail(REPLACED);
+    }
+    Ok(hash)
+}
+
+#[cfg(windows)]
+fn isolated(storage: Option<&Storage>, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
     let mut inputs = vec![
         ("db.sqlite", db),
         ("db.sqlite-wal", guard(&root.join("db.sqlite-wal"))?),
@@ -86,13 +127,12 @@ fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<S
     }
     let scratch_root = paths::directory(&std::env::temp_dir())?;
     if scratch_root.starts_with(root)
-        || storage
-            .libraries()
-            .any(|lib| scratch_root.starts_with(&lib.path))
-        || storage
-            .protected_controls()
-            .iter()
-            .any(|p| scratch_root.starts_with(p))
+        || storage.is_some_and(|s| {
+            s.libraries().any(|lib| scratch_root.starts_with(&lib.path))
+                || s.protected_controls()
+                    .iter()
+                    .any(|p| scratch_root.starts_with(p))
+        })
     {
         return fail(CONFLICT);
     }
@@ -100,17 +140,13 @@ fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<S
     let dir = scratch.path();
     let mut fingerprints = vec![];
     for (name, input) in &mut inputs {
-        let path = dir.join(*name);
-        let mut output = fs::File::create_new(&path)?;
-        if std::io::copy(input, &mut output)? != input.metadata()?.len() {
-            return fail(REPLACED);
-        }
-        drop(output);
-        input.rewind()?;
-        let hash = transfer::digest(input)?;
-        if transfer::digest(fs::File::open(path)?)? != hash {
-            return fail(REPLACED);
-        }
+        // SHM is evidence for the commit boundary and consent. Never let
+        // SQLite read a pre-existing index in either scratch directory.
+        let hash = if *name == "db.sqlite-shm" {
+            transfer::digest(input)?
+        } else {
+            copy_input(input, &dir.join(*name))?
+        };
         fingerprints.push((
             name.to_string(),
             paths::identity(&root.join(*name))?,
@@ -118,8 +154,8 @@ fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<S
         ));
     }
     let conn = existing(dir)?;
-    let (main_and_wal, index) = inputs.split_at_mut(2);
-    wal::check(&conn, &mut main_and_wal[1].1, index.first_mut().map(|(_, f)| f))?;
+    let (pair, index) = inputs.split_at_mut(2);
+    wal::check(&conn, dir, pair, index.first_mut().map(|(_, f)| f))?;
     Ok(Snapshot {
         conn,
         fingerprints,

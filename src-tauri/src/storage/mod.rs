@@ -286,10 +286,17 @@ impl Storage {
     // Run before SQLite can recover or remove a sidecar, before migrations,
     // activation receipt repair, registration of AppState or any watches.
     #[cfg(windows)]
-    fn check_before_open(root: &Path, storage: Option<&Self>) -> Result<()> {
+    fn check_before_open(root: &Path) -> Result<()> {
         paths::check_components(root)?;
-        Self::check_startup_journals(root, storage)
-            .map_err(|error| AppError::Other(select::conflict_error(error)))
+        let db = root.join("db.sqlite");
+        paths::check_components(&db)?;
+        let identity = (paths::identity(root)?, paths::identity(&db)?);
+        select::check_closed_wal(root)
+            .map_err(|error| AppError::Other(select::conflict_error(error)))?;
+        if identity != (paths::identity(root)?, paths::identity(&db)?) {
+            return fail("storageSelectionChanged");
+        }
+        Ok(())
     }
 
     fn check_receipts(&self) -> Result<()> {
@@ -511,7 +518,7 @@ impl Storage {
         }
         if !fresh {
             #[cfg(windows)]
-            Self::check_before_open(&default, None)?;
+            Self::check_before_open(&default)?;
             let conn = existing(&default)?;
             conn.prepare("SELECT 1 FROM folders,files,snapshots,cas_refs,app_settings LIMIT 0")?;
             if !paths::plain(&cas)?.is_dir() || db::repo::get_setting(&conn, KEY)?.is_some() {
@@ -707,7 +714,15 @@ impl Storage {
                 return fail(CHANGED);
             }
             #[cfg(windows)]
-            Self::check_before_open(&storage.default, None)?;
+            if storage.default.join("db.sqlite").try_exists()? {
+                Self::check_before_open(&storage.default)?;
+            } else {
+                for name in ["db.sqlite-wal", "db.sqlite-shm", "db.sqlite-journal", MARKER] {
+                    if storage.default.join(name).try_exists()? {
+                        return fail("storageRecordsInvalid");
+                    }
+                }
+            }
             storage.finish_setup(fresh)?;
         }
         Self::open_recorded(storage)
@@ -720,7 +735,7 @@ impl Storage {
         if !matches!(&storage.record.phase, Phase::Selecting(plan) if plan.recovery) {
             let active = &storage.record.active;
             active.check_source()?;
-            Self::check_before_open(&active.path, Some(&storage))?;
+            Self::check_before_open(&active.path)?;
         }
         storage.check_receipts()?;
         if let Phase::Selecting(plan) = storage.record.phase.clone() {

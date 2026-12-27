@@ -2,6 +2,9 @@ use super::*;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod edge_tests;
+mod index_tests;
+
 const MODE: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_MODE";
 const LIB: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_PATH";
 
@@ -35,6 +38,10 @@ fn writer_process() {
     }
     db.execute_batch("PRAGMA wal_autocheckpoint=0; BEGIN IMMEDIATE; COMMIT")
         .unwrap();
+    if mode == "edge" {
+        edge_tests::write_history(&db, &root);
+        std::process::exit(0)
+    }
     if mode == "empty" {
         std::process::exit(0)
     }
@@ -73,6 +80,21 @@ fn writer_process() {
     repo::set_setting(&db, "test", "committed").unwrap();
     match mode.as_str() {
         "closed" => return,
+        "large-index" => {
+            db.execute_batch("PRAGMA synchronous=NORMAL").unwrap();
+            for n in 0..4065 {
+                repo::set_setting(&db, "test", &n.to_string()).unwrap();
+            }
+            repo::set_setting(&db, "test", "committed").unwrap();
+        }
+        "deferred-close" => {
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+            return;
+        }
         "checkpoint" => {
             let (busy, frames, copied): (i64, i64, i64) = db
                 .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
@@ -83,7 +105,7 @@ fn writer_process() {
         }
         "abrupt" | "wal-only" => (),
         "truncate" => db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap(),
-        "history" | "reuse" | "reuse-twice" | "reuse-spill" | "history-spill" => {
+        "history" | "reuse" | "reuse-twice" | "reuse-spill" | "history-spill" | "reuse-split" => {
             let watched = root.parent().unwrap().join("watched");
             fs::create_dir(&watched).unwrap();
             let add = |path: &Path| {
@@ -107,10 +129,20 @@ fn writer_process() {
             folder::capture_manual(&db, &cas, id, Some("point note"))
                 .unwrap()
                 .unwrap();
-            db.execute_batch(
-                "UPDATE files SET note='file note'; UPDATE snapshots SET note='version note'",
-            )
-            .unwrap();
+            db.execute_batch("UPDATE files SET note='file note'")
+                .unwrap();
+            if mode == "reuse-split" {
+                // Capture an actual previous commit just before the latest note.
+                use std::io::Read;
+                let mut header = [0; 48];
+                fs::File::open(root.join("db.sqlite-shm"))
+                    .unwrap()
+                    .read_exact(&mut header)
+                    .unwrap();
+                fs::write(root.parent().unwrap().join("previous"), header).unwrap();
+            }
+            db.execute_batch("UPDATE snapshots SET note='version note'")
+                .unwrap();
             if mode.ends_with("spill") {
                 db.execute_batch("PRAGMA cache_size=2;BEGIN IMMEDIATE")
                     .unwrap();
@@ -171,8 +203,15 @@ fn reuse_preview() {
 // Independent normal-mode SQLite reader of the closed fixture, without
 // calling the product's snapshot, WAL parser or exclusive checkpoint.
 fn reference_digest(root: &Path) -> (String, i64) {
+    reference_files(root, true)
+}
+
+fn reference_files(root: &Path, with_index: bool) -> (String, i64) {
     let reference = tempfile::tempdir().unwrap();
     for name in ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"] {
+        if !with_index && name == "db.sqlite-shm" {
+            continue;
+        }
         fs::copy(root.join(name), reference.path().join(name)).unwrap();
     }
     let db = Connection::open(reference.path().join("db.sqlite")).unwrap();
@@ -205,11 +244,23 @@ fn isolated_exit() {
             .map(|name| fs::metadata(new.join(name)).ok().map(|m| m.len()));
         let before = contents(&local);
         let mut s = conflict(&local, &old);
-        let plan = s.preview_selection(&new, None).unwrap();
+        let preview = s.preview_selection(&new, None);
         println!("SQLite {} {mode} {lengths:?}", rusqlite::version());
         assert_eq!(lengths[0].is_none(), mode == "closed");
         assert_eq!(lengths[0] == Some(0), mode == "empty");
         assert_eq!(lengths[1].is_none(), matches!(mode, "closed" | "wal-only"));
+        if mode == "wal-only" {
+            // Even a genuine exclusive writer leaves no independent witness
+            // that distinguishes this log from an earlier commit prefix.
+            assert!(reference_files(&new, false).1 > 0);
+            assert!(
+                select::conflict_error(preview.unwrap_err()).starts_with("storageWalIndexAbsent|")
+            );
+            assert_eq!(before, contents(&local));
+            continue;
+        }
+        let plan = preview.unwrap();
+        select::check_closed_wal(&new).unwrap();
         assert_eq!(plan.activation().path == new, mode == "closed");
         assert_eq!(before, contents(&local));
         let original = contents(&new);
@@ -236,16 +287,24 @@ fn committed_history_in_both_directions() {
         (true, "history"),
         (false, "reuse-twice"),
         (true, "reuse"),
+        (false, "reuse-split"),
+        (true, "reuse-split"),
     ] {
         let (_tmp, local, old, new) = dual();
         let (chosen, other) = if legacy { (&old, &new) } else { (&new, &old) };
         let main = fs::read(chosen.join("db.sqlite")).unwrap();
         assert!(writer(chosen, mode).status().unwrap().success());
+        if mode == "reuse-split" {
+            index_tests::split(chosen, legacy);
+        }
         if mode == "history" {
             assert_eq!(main, fs::read(chosen.join("db.sqlite")).unwrap());
         }
         let before = contents(&local);
         let (expected, _) = reference_digest(chosen);
+        if mode == "reuse-split" {
+            assert_eq!(reference_files(chosen, false), (expected.clone(), 26));
+        }
         let mut s = conflict(&local, &old);
         drop(s.preview_selection(chosen, None).unwrap());
         let plan = s.preview_selection(chosen, None).unwrap();
@@ -323,6 +382,10 @@ fn external_writer_release_and_retry() {
     // SQLite holds byte-range locks on SHM. Do not try to read through them.
     let before = (contents(&old), fs::read(new.join("db.sqlite")).unwrap());
     assert_eq!(
+        select::conflict_error(select::check_closed_wal(&new).unwrap_err()),
+        "storageLocked"
+    );
+    assert_eq!(
         select::conflict_error(s.preview_selection(&new, None).unwrap_err()),
         "storageLocked"
     );
@@ -333,6 +396,7 @@ fn external_writer_release_and_retry() {
     assert!(!choice_dir(&new).exists());
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
+    select::check_closed_wal(&new).unwrap();
     let plan = s.preview_selection(&new, None).unwrap();
     assert_eq!(plan.activation().path, new);
     s.queue_selection(plan, None).unwrap();
