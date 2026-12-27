@@ -17,28 +17,31 @@ export function useLiveEvents() {
   openFolderRef.current = match ? Number(match[1]) : null;
 
   useEffect(() => {
+    async function refreshFolderQuery(key: 'files' | 'folder-timeline', folderId: number) {
+      // With no cached data, invalidation alone can reuse a first read that
+      // started before the event. Discard its result even if IPC finishes late.
+      const scope = { queryKey: [key, folderId], exact: true };
+      await qc.cancelQueries(scope);
+      await qc.invalidateQueries(scope);
+    }
+
     function scheduleFilesInvalidate(folderId: number) {
       const existing = fileInvalidateTimers.current.get(folderId);
       if (existing) clearTimeout(existing);
       const t = setTimeout(() => {
         qc.invalidateQueries({ queryKey: ['files', folderId] });
-        qc.invalidateQueries({ queryKey: ['folder-timeline', folderId] });
+        void refreshFolderQuery('folder-timeline', folderId);
         fileInvalidateTimers.current.delete(folderId);
       }, 1_200);
       fileInvalidateTimers.current.set(folderId, t);
     }
 
     const unsubs = [
-      events.onScanProgress(async ({ folder_id, scanned, total }) => {
-        if (scanned !== total) return;
-        // Initial versions are silent. The detail page may already be gone,
-        // and a pending first fetch would otherwise be reused by invalidateQueries.
-        const files = { queryKey: ['files', folder_id], exact: true };
-        await qc.cancelQueries(files);
-        await qc.invalidateQueries(files);
+      events.onScanProgress(({ folder_id, scanned, total }) => {
+        if (scanned === total) void refreshFolderQuery('files', folder_id);
       }),
       events.onFolderPoint((folderId) => {
-        qc.invalidateQueries({ queryKey: ['folder-timeline', folderId] });
+        void refreshFolderQuery('folder-timeline', folderId);
         qc.invalidateQueries({ queryKey: ['cas-size'] });
       }),
       events.onSnapshotCreated((p) => {
