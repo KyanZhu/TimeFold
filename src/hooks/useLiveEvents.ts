@@ -29,6 +29,14 @@ export function useLiveEvents() {
     }
 
     const unsubs = [
+      events.onScanProgress(async ({ folder_id, scanned, total }) => {
+        if (scanned !== total) return;
+        // Initial versions are silent. The detail page may already be gone,
+        // and a pending first fetch would otherwise be reused by invalidateQueries.
+        const files = { queryKey: ['files', folder_id], exact: true };
+        await qc.cancelQueries(files);
+        await qc.invalidateQueries(files);
+      }),
       events.onFolderPoint((folderId) => {
         qc.invalidateQueries({ queryKey: ['folder-timeline', folderId] });
         qc.invalidateQueries({ queryKey: ['cas-size'] });
