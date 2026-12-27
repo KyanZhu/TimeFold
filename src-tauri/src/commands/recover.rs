@@ -122,10 +122,13 @@ pub async fn bulk_recover(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BulkRecoverResult, String> {
+    let recovery = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?
+        .begin_recovery(args.folder_id);
     let db = state.db_arc();
     let cas = state.cas.clone();
 
     tokio::task::spawn_blocking(move || {
+        let _recovery = recovery;
         run_bulk_recover(args, &app, &db, &cas)
     })
     .await

@@ -156,7 +156,8 @@ pub async fn rewind_to<R: tauri::Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<RewindResult, String> {
-    let (abs_path, file, snapshot_hash, config) = {
+    let (abs_path, file, snapshot_hash, config, recovery) = {
+        let mut supervisor = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?;
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
 
         let snapshot = repo::get_snapshot(&conn, snapshot_id)
@@ -172,7 +173,7 @@ pub async fn rewind_to<R: tauri::Runtime>(
             .ok_or_else(|| "Folder not found".to_string())?;
 
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
-        (abs, file, snapshot.content_hash, folder.config)
+        (abs, file, snapshot.content_hash, folder.config, supervisor.begin_recovery(folder.id))
     };
 
     let db = state.db_arc();
@@ -180,6 +181,7 @@ pub async fn rewind_to<R: tauri::Runtime>(
 
     tokio::task::spawn_blocking(move || -> Result<RewindResult, String> {
 
+        let _recovery = recovery;
         util_fs::check_restore_path(&abs_path)?;
         let content = cas.get_verified(&snapshot_hash)?;
         let pre_rewind_snapshot_id = if auto_save_current {

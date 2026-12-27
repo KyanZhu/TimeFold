@@ -49,12 +49,22 @@ export function Sheet({
         { autoAlpha: 1, scale: 1, y: 0, filter: 'blur(0px)', duration: dur(0.5), ease: 'zftm', clearProps: 'filter' },
         0,
       );
-      requestAnimationFrame(() => {
+      // autoAlpha can still hide the panel on the first frame. A focus
+      // request during that frame is silently ignored by the webview.
+      const deadline = performance.now() + 1000;
+      let frame = requestAnimationFrame(focusWhenVisible);
+      function focusWhenVisible() {
+        if (!panel?.isConnected || panel.contains(document.activeElement)
+          || openStack[openStack.length - 1] !== idRef.current) return;
         const target = panel.querySelector<HTMLElement>('[autofocus], [data-autofocus]')
           ?? panel.querySelector<HTMLElement>('input, textarea, button:not([disabled])');
+        if (target && getComputedStyle(target).visibility === 'hidden' && performance.now() < deadline) {
+          frame = requestAnimationFrame(focusWhenVisible);
+          return;
+        }
         target?.focus({ preventScroll: true });
-      });
-      return () => { tl.kill(); };
+      }
+      return () => { cancelAnimationFrame(frame); tl.kill(); };
     }
     const index = openStack.indexOf(idRef.current);
     if (index !== -1) openStack.splice(index, 1);

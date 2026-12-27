@@ -25,13 +25,29 @@ use crate::rename;
 pub struct Supervisor {
 
     stop_flags: HashMap<i64, Arc<AtomicBool>>,
+    recoveries: HashMap<i64, std::sync::Weak<()>>,
     // A one-use confirmation belongs to this watch generation only.
     pub(crate) trash_previews: HashMap<i64, (String, Vec<u8>)>,
 }
 
 impl Supervisor {
     pub fn new() -> Self {
-        Self { stop_flags: HashMap::new(), trash_previews: HashMap::new() }
+        Self { stop_flags: HashMap::new(), trash_previews: HashMap::new(), recoveries: HashMap::new() }
+    }
+
+    // File recovery and export release the DB between reads and writes.
+    // Keep an operation alive even if its IPC caller leaves the page.
+    pub(crate) fn begin_recovery(&mut self, id: i64) -> Arc<()> {
+        self.trash_previews.remove(&id);
+        self.recoveries.retain(|_, token| token.strong_count() > 0);
+        let entry = self.recoveries.entry(id).or_default();
+        let lease = entry.upgrade().unwrap_or_default();
+        *entry = Arc::downgrade(&lease);
+        lease
+    }
+
+    pub(crate) fn recovering(&self, id: i64) -> bool {
+        self.recoveries.get(&id).is_some_and(|token| token.strong_count() > 0)
     }
 
     // Manual requests join this registration before entering the blocking queue.

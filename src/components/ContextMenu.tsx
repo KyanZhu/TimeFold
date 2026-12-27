@@ -4,25 +4,25 @@ import type { ContextMenuItem } from '@/hooks/useContextMenu';
 import { gsap, dur } from '@/lib/motion';
 
 interface Props {
+  width?: number;
   x: number;
   y: number;
   items: ContextMenuItem[];
   onClose: () => void;
 }
 
-const W = 216;
 const MARGIN = 8;
 
-export function ContextMenu({ x, y, items, onClose }: Props) {
+export function ContextMenu({ x, y, items, onClose, width = 216 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const h = el.offsetHeight;
-    const flipX = x + W + MARGIN > window.innerWidth;
+    const flipX = x + width + MARGIN > window.innerWidth;
     const flipY = y + h + MARGIN > window.innerHeight;
-    const left = Math.max(MARGIN, flipX ? x - W : x);
+    const left = Math.max(MARGIN, flipX ? x - width : x);
     const top = Math.max(MARGIN, flipY ? y - h : y);
     gsap.set(el, { left, top });
     gsap.fromTo(
@@ -37,7 +37,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     );
     const first = el.querySelector<HTMLButtonElement>('button:not(:disabled)');
     first?.focus({ preventScroll: true });
-  }, [x, y]);
+  }, [x, y, width]);
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -54,7 +54,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       data-ctx-menu
       role="menu"
       onKeyDown={onKeyDown}
-      style={{ position: 'fixed', top: y, left: x, width: W, zIndex: 85 }}
+      style={{ position: 'fixed', top: y, left: x, width, zIndex: 85 }}
       className="invisible glass rounded-xl shadow-overlay p-1"
     >
       {items.map((item, i) => (

@@ -111,7 +111,7 @@ export function useFolderMenu() {
   return {
     show,
     dialogs: <>
-      {menu && <ContextMenu {...menu} onClose={close} />}
+      {menu && <ContextMenu {...menu} width={244} onClose={close} />}
       {trash.dialog}
       {pending && <StopWatching folder={pending} onClose={() => setPending(undefined)} />}
     </>,

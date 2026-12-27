@@ -197,6 +197,9 @@ pub async fn preview_trash(
     let db = state.db.lock().map_err(|_| CHANGED)?;
     let tx = db.unchecked_transaction().map_err(AppError::from)?;
     active(&s, &state, &tx)?;
+    if sup.recovering(id) {
+        return Err(STALE.into());
+    }
     let (plan, hash) = preview(&tx, &s, id, new_id())?;
     sup.trash_previews.insert(id, (plan.token.clone(), hash));
     Ok(plan)
@@ -329,7 +332,7 @@ pub async fn delete_trash(
     let mut sup = state.supervisor.lock().map_err(|_| CHANGED)?;
     let mut db = state.db.lock().map_err(|_| CHANGED)?;
     let (token, hash) = sup.trash_previews.remove(&plan.id).ok_or(STALE)?;
-    if token != plan.token {
+    if token != plan.token || sup.recovering(plan.id) {
         return Err(STALE.into());
     }
     let key = erase(&mut db, &s, &state, &plan, hash)?;
