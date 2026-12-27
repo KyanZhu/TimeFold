@@ -2,7 +2,7 @@ import { tr } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { Github, Globe, ArrowUpRight, Bug } from 'lucide-react';
+import { Github, Globe, ArrowUpRight, GitFork } from 'lucide-react';
 import logoUrl from '@/assets/logo.png';
 import { gsap, dur, prefersReducedMotion } from '@/lib/motion';
 
@@ -10,13 +10,13 @@ function openUrl(url: string) {
   void invoke('open_path', { path: url });
 }
 
-function LinkRow({ icon, label, sub, url }: { icon: React.ReactNode; label: string; sub: string; url: string }) {
+function LinkRow({ icon, label, sub, url }: { icon: React.ReactNode; label: string; sub?: string; url: string }) {
   return (
     <button onClick={() => openUrl(url)} className="group w-full flex items-center gap-3.5 px-4 h-14 text-left hover:bg-foreground/[0.035]">
       <span className="w-8 h-8 rounded-[calc(9px*var(--rs))] bg-foreground/[0.055] text-muted-foreground grid place-items-center shrink-0 group-hover:text-foreground transition-colors">{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="block text-sm">{label}</span>
-        <span className="block text-xs text-faint truncate">{sub}</span>
+        <span className="block text-xs text-faint truncate">{sub ?? url.replace('https://', '')}</span>
       </span>
       <ArrowUpRight size={15} className="text-faint group-hover:text-foreground group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-[color,transform] duration-300 ease-zftm shrink-0" />
     </button>
@@ -53,34 +53,40 @@ export function About() {
             <p data-reveal className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
               {version && <span className="tabular-nums">{tr('version')} {version}</span>}
               <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">{tr('beta')}</span>
+              <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] flex items-center gap-1 text-2xs font-semibold bg-primary/10 text-primary">
+                <GitFork size={12} aria-hidden /> {tr('forkBadge')}
+              </span>
             </p>
-            <p data-reveal className="text-base text-foreground/85 leading-relaxed mt-6 text-pretty">
+            <p data-reveal className="text-sm font-medium leading-relaxed mt-4 text-balance">
+              {tr('forkAttribution')}
+            </p>
+            <p data-reveal className="text-base text-foreground/85 leading-relaxed mt-4 text-pretty">
               {tr('aboutDescription')}
             </p>
           </div>
 
-          <div data-reveal className="mt-9 flex flex-wrap justify-center gap-1.5">
+          <div data-reveal className="mt-6 flex flex-wrap justify-center gap-1.5">
             {STACK.map((s) => (
               <span key={s} className="h-7 px-2.5 rounded-full grid place-items-center text-xs text-muted-foreground bg-foreground/[0.045] shadow-[inset_0_0_0_1px_hsl(var(--line))]">{s}</span>
             ))}
           </div>
 
-          <section data-reveal className="mt-9">
-            <h2 className="text-sm font-semibold px-1 mb-2">{tr('madeByTheHolyOneZ')}</h2>
-            <div className="rounded-xl bg-card shadow-card divide-y divide-[hsl(var(--line))] overflow-hidden">
-              <LinkRow icon={<Github size={16} />} label={tr('theholyonezOnGitHub')} sub="github.com/TheHolyOneZ" url="https://github.com/TheHolyOneZ" />
-              <LinkRow icon={<Globe size={16} />} label="zsync.eu" sub={tr('moreToolsAndProjects')} url="https://zsync.eu" />
+          <section data-reveal className="mt-6">
+            <h2 className="text-sm font-semibold px-1 mb-2">{tr('forkMaintainer')}</h2>
+            <div className="rounded-xl bg-card shadow-card overflow-hidden">
+              <LinkRow icon={<Github size={16} />} label={tr('forkSource')} url="https://github.com/KyanZhu/ZFileTimeMachine" />
             </div>
-            <p className="text-xs text-faint mt-2 px-1">{tr('otherProjectsSummary')}</p>
           </section>
 
           <section data-reveal className="mt-7">
-            <h2 className="text-sm font-semibold px-1 mb-2">{tr('thisProject')}</h2>
+            <h2 className="text-sm font-semibold px-1 mb-2">{tr('originalAuthor')}</h2>
             <div className="rounded-xl bg-card shadow-card divide-y divide-[hsl(var(--line))] overflow-hidden">
-              <LinkRow icon={<Github size={16} />} label={tr('sourceCode')} sub="github.com/TheHolyOneZ/ZFileTimeMachine" url="https://github.com/TheHolyOneZ/ZFileTimeMachine" />
-              <LinkRow icon={<Bug size={16} />} label={tr('reportAProblem')} sub={tr('openAnIssueOnGitHub')} url="https://github.com/TheHolyOneZ/ZFileTimeMachine/issues" />
-              <LinkRow icon={<Globe size={16} />} label={tr('projectPage')} sub="zsync.eu/zftm" url="https://zsync.eu/zftm" />
+              <LinkRow icon={<Github size={16} />} label={tr('upstreamSource')} url="https://github.com/TheHolyOneZ/ZFileTimeMachine" />
+              <LinkRow icon={<Globe size={16} />} label={tr('upstreamPage')} url="https://zsync.eu/zftm/" />
+              <LinkRow icon={<Github size={16} />} label={tr('theholyonezOnGitHub')} url="https://github.com/TheHolyOneZ" />
+              <LinkRow icon={<Globe size={16} />} label="zsync.eu" sub={tr('moreToolsAndProjects')} url="https://zsync.eu" />
             </div>
+            <p className="text-xs text-faint mt-2 px-1">{tr('otherProjectsSummary')}</p>
           </section>
 
           <p data-reveal className="text-xs text-faint text-center mt-10">{tr('licenseNotice')}</p>

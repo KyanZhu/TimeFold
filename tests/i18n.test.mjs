@@ -17,6 +17,19 @@ test('local catalogs contain the same nonempty keys and numbered placeholders', 
   }
 });
 
+test('About distinguishes the fork maintainer from the original author in both languages', () => {
+  for (const messages of [en, cn]) {
+    assert.equal(messages.forkBadge, 'Fork');
+    assert.match(messages.forkMaintainer, /KyanZhu/);
+    assert.match(messages.originalAuthor, /TheHolyOneZ/);
+    assert.match(messages.forkAttribution, /TheHolyOneZ.*ZFileTimeMachine.*KyanZhu/);
+    assert.notEqual(messages.forkSource, messages.upstreamSource);
+    assert.match(messages.licenseNotice, /GPL-3\.0.*© 2026 TheHolyOneZ/);
+  }
+  assert.match(cn.forkAttribution, /二次开发.*独立维护/);
+  assert.match(en.forkAttribution, /independently maintained/);
+});
+
 test('literal translation calls provide exactly the required variables', async () => {
   const root = new URL('../src/', import.meta.url);
   const errors = [];
