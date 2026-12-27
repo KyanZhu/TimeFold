@@ -19,6 +19,10 @@ pub fn run(conn: &Connection) -> Result<(), AppError> {
 
     let _ = conn.execute_batch("ALTER TABLE folders ADD COLUMN deleted_at INTEGER DEFAULT NULL;");
 
+    // Older versions queued stopped folders for deletion after seven days.
+    // Preserve any surviving history without restarting those watches.
+    conn.execute("UPDATE folders SET active=0, paused=0, deleted_at=NULL WHERE deleted_at IS NOT NULL", [])?;
+
     let _ = conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS activity_log (
             id INTEGER PRIMARY KEY,

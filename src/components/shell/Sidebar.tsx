@@ -3,10 +3,11 @@ import { useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  LayoutGrid, Settings, Info, Plus, Search, PanelLeftClose, PanelLeft, Pause,
+  LayoutGrid, Settings, Info, Plus, Search, PanelLeftClose, PanelLeft, Pause, Archive,
 } from 'lucide-react';
 import { useFolders } from '@/hooks/useFolders';
 import { useAddFolderFlow } from '@/context/AddFolderContext';
+import { useFolderMenu } from '@/components/FolderMenu';
 import { FolderIcon } from '@/components/FolderIcon';
 import { folderTint } from '@/lib/folderAppearance';
 import { getCasSize, getGlobalSettings } from '@/lib/tauri';
@@ -84,6 +85,9 @@ function NavRow({ to, end, icon, label, collapsed, trailing }: {
 
 export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
   const { data: folders, isLoading } = useFolders();
+  const { data: all } = useFolders(true);
+  const archives = all?.filter(f => f.active === false);
+  const { show, dialogs } = useFolderMenu();
   const { startAddFolder } = useAddFolderFlow();
   const location = useLocation();
   const listRef = useRef<HTMLDivElement>(null);
@@ -91,7 +95,7 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const bottomPillRef = useRef<HTMLSpanElement>(null);
 
-  useGlidePill(listRef, pillRef, '[data-nav-item][aria-current="page"]', [location.pathname, folders, collapsed]);
+  useGlidePill(listRef, pillRef, '[data-nav-item][aria-current="page"]', [location.pathname, all, collapsed]);
   useGlidePill(bottomRef, bottomPillRef, '[data-nav-item][aria-current="page"]', [location.pathname, collapsed]);
 
   return (
@@ -182,7 +186,7 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
           ))}
           {folders?.map((f) => {
             return (
-              <div key={f.id} data-launch data-folder-id={f.id}>
+              <div key={f.id} data-launch data-folder-id={f.id} onContextMenu={(e) => show(e, f)}>
                 <NavRow
                   to={`/folder/${f.id}`}
                   icon={<FolderIcon name={f.config.icon} size={15} {...folderTint(f.config.color)} />}
@@ -197,7 +201,7 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
               </div>
             );
           })}
-          {folders && folders.length === 0 && !collapsed && (
+          {folders && folders.length === 0 && !archives?.length && !collapsed && (
             <button
               onClick={startAddFolder}
               className="press w-full h-8 flex items-center gap-2.5 px-2.5 rounded-[calc(8px*var(--rs))] text-sm text-faint hover:text-foreground hover:bg-foreground/[0.045]"
@@ -207,7 +211,19 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
             </button>
           )}
         </div>
+        {!!archives?.length && (
+          <section aria-label={tr('archivedFolders')} className="mt-5 space-y-px">
+            {!collapsed && <h2 className="px-2.5 pb-1 text-2xs font-medium text-faint">{tr('archivedFolders')}</h2>}
+            {archives.map(f => (
+              <div key={f.id} data-archive-id={f.id} title={f.path}>
+                <NavRow to={'/folder/' + f.id} icon={<Archive size={15} />} collapsed={collapsed}
+                  label={collapsed ? tr('archivedLabel', f.displayName) : f.displayName} />
+              </div>
+            ))}
+          </section>
+        )}
       </div>
+      {dialogs}
 
       <div ref={bottomRef} className={`relative shrink-0 pb-3 pt-2 space-y-px ${collapsed ? 'px-3.5' : 'px-3'}`} data-launch>
         <span

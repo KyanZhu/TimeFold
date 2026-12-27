@@ -10,7 +10,8 @@ use crate::AppState;
 #[tauri::command]
 pub fn list_files(folder_id: i64, state: State<AppState>) -> Result<Vec<FileEntry>, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
-    repo::list_files(&conn, folder_id, false).map_err(Into::into)
+    let archived = repo::get_folder(&conn, folder_id)?.is_some_and(|f| !f.active);
+    repo::list_files(&conn, folder_id, archived).map_err(Into::into)
 }
 
 
@@ -49,8 +50,8 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
         if expected_path.as_deref().is_some_and(|expected| expected != file.rel_path) {
             return Err("Folder changed during operation".into());
         }
-        let folder = repo::get_folder(&conn, file.folder_id)
-            .map_err(|e| e.to_string())?
+        let folder = repo::get_folder(&conn, file.folder_id)?
+            .filter(|f| f.active && f.deleted_at.is_none())
             .ok_or_else(|| format!("Folder {} not found", file.folder_id))?;
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
         (file.folder_id, abs, file.rel_path.clone(), folder.config)
@@ -62,7 +63,7 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
     tokio::task::spawn_blocking(move || {
         supervisor::snapshot_file_inner(
             folder_id, &abs_path, &rel_path, &config, &db, &cas, &app,
-            false, "manual", false, Some((file_id, note.as_deref())),
+            false, "manual", false, Some((file_id, note.as_deref())), &std::sync::atomic::AtomicBool::new(false),
         )
         .map_err(|e| e.to_string())
     })

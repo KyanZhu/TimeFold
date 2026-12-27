@@ -136,7 +136,7 @@ export function FolderDetail() {
   const [params, setParams] = useSearchParams();
   const { toast } = useToast();
 
-  const { data: folders, isLoading: foldersLoading } = useFolders();
+  const { data: folders, isLoading: foldersLoading } = useFolders(true);
   const folder = folders?.find((f) => f.id === folderId);
   const { data: files, isLoading, error } = useFiles(folderId);
   const togglePause = useToggleFolderPause();
@@ -185,7 +185,8 @@ export function FolderDetail() {
       </div>
     );
   }
-  const isPaused = folder?.paused ?? false;
+  const archived = folder?.active === false;
+  const isPaused = !archived && (folder?.paused ?? false);
 
   return (
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
@@ -201,7 +202,9 @@ export function FolderDetail() {
         <div data-tauri-drag-region className="flex-1 min-w-[164px]">
           <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0">
             <h1 className="text-xl font-semibold truncate">{folder?.displayName ?? <span className="skeleton inline-block w-40 h-5 align-middle" />}</h1>
-            {folder && (
+            {archived ? (
+              <span className="shrink-0 rounded-full bg-foreground/[0.06] text-muted-foreground text-2xs px-2 py-1">{tr('archived')}</span>
+            ) : folder && (
               <span className={`shrink-0 inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-2xs font-medium
                                 ${isPaused ? 'bg-foreground/[0.06] text-muted-foreground' : 'bg-positive/10 text-positive'}`}>
                 {isPaused ? <Pause size={10} /> : <span className="live-dot w-1.5 h-1.5 rounded-full bg-positive" />}
@@ -213,20 +216,22 @@ export function FolderDetail() {
         </div>
         {folderId != null && (
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
-            <IconButton
-              label={isPaused ? tr('resumeWatching') : tr('pauseWatching')}
-              disabled={togglePause.isPending || !folder}
-              onClick={() => folder && togglePause.mutate(
-                { id: folder.id, paused: !isPaused },
-                { onSuccess: () => toast('info', isPaused ? tr('watchingAgain', folder.displayName) : tr('pausedNotice', folder.displayName)) },
-              )}
-            >
-              {isPaused ? <Play size={16} /> : <Pause size={16} />}
-            </IconButton>
-            <IconButton label={tr('folderSettings')} onClick={() => navigate(`/folder/${folderId}/settings`)}>
-              <Settings2 size={16} />
-            </IconButton>
-            {tab === 'files' && folder && <FolderCapture id={folder.id} path={folder.path} onCaptured={setCapturedId} />}
+            {folder && !archived && <>
+              <IconButton
+                label={isPaused ? tr('resumeWatching') : tr('pauseWatching')}
+                disabled={togglePause.isPending}
+                onClick={() => togglePause.mutate(
+                  { id: folder.id, paused: !isPaused },
+                  { onSuccess: () => toast('info', isPaused ? tr('watchingAgain', folder.displayName) : tr('pausedNotice', folder.displayName)) },
+                )}
+              >
+                {isPaused ? <Play size={16} /> : <Pause size={16} />}
+              </IconButton>
+              <IconButton label={tr('folderSettings')} onClick={() => navigate(`/folder/${folderId}/settings`)}>
+                <Settings2 size={16} />
+              </IconButton>
+              {tab === 'files' && <FolderCapture id={folder.id} path={folder.path} onCaptured={setCapturedId} />}
+            </>}
             <Button icon={<History size={14} />} onClick={() => navigate(`/folder/${folderId}/recover`)} className="ml-1">
               {tr('recoverFiles')}
             </Button>
@@ -252,7 +257,8 @@ export function FolderDetail() {
         )}
       </div>
 
-      {folderId != null && <ScanProgress folderId={folderId} />}
+      {archived && <p className="px-6 pb-3 text-xs text-muted-foreground">{tr('archiveHint')}</p>}
+      {!archived && folderId != null && <ScanProgress folderId={folderId} />}
 
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'timeline' && folder && (
@@ -295,6 +301,7 @@ export function FolderDetail() {
                 <p className="m-3 p-3 rounded-lg bg-negative/10 text-sm text-negative">{tr('loadFilesError')} {diagnostic(error)}</p>
               ) : (
                 <FileTree
+                  archived={archived}
                   folderId={folderId!}
                   files={files ?? []}
                   filter={filter}
@@ -303,7 +310,7 @@ export function FolderDetail() {
                 />
               )}
             </aside>
-            {selectedFile ? <HistoryPane key={folderId} file={selectedFile} folderPath={folder?.path ?? ''} /> : files && <NoSelection files={files} />}
+            {selectedFile ? <HistoryPane archived={archived} key={folderId} file={selectedFile} folderPath={folder?.path ?? ''} /> : files && <NoSelection files={files} />}
           </ErrorBoundary>
         )}
 

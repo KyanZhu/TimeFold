@@ -275,7 +275,7 @@ TimeFold tracks binary files (images, compiled outputs, archives) with smart lim
 
 - **Pause a folder** — temporarily stop watching without losing any history. Useful when doing a large batch operation you don't want versioned.
 - **Resume** — the watcher picks up exactly where it left off
-- **Remove a folder** — soft-deleted for 7 days so you can reconsider; then permanently removed. Your original files are untouched.
+- **Stop watching a folder** — right-click it in the sidebar or overview and check the watched path and backup location. Monitoring stops across restarts. Original files stay in place. Open **Unmonitored history** in the sidebar to browse notes, restore files or export a folder snapshot. Add the same path again to resume with the existing history and the newly selected rules. Freeing space requires separate manual cleanup. Never delete files directly from the shared backup library.
 
 ---
 

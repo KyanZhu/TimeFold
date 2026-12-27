@@ -164,7 +164,7 @@ fn t_ignore_rules(db: &Arc<Mutex<Connection>>, cas: &Arc<CasStore>, app: &AppHan
         let conn = db.lock().map_err(|e| e.to_string())?;
         insert_test_folder(&conn, tmp, &config)?
     };
-    supervisor::initial_scan(folder_id, tmp, &config, db, cas, app).map_err(|e| e.to_string())?;
+    supervisor::initial_scan(folder_id, tmp, &config, db, cas, app, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| e.to_string())?;
     let (has_ignored, has_control) = {
         let conn = db.lock().map_err(|e| e.to_string())?;
         let files = repo::list_files(&conn, folder_id, false).map_err(|e| e.to_string())?;
@@ -275,7 +275,7 @@ fn t_max_folder_depth(db: &Arc<Mutex<Connection>>, cas: &Arc<CasStore>, app: &Ap
         let conn = db.lock().map_err(|e| e.to_string())?;
         insert_test_folder(&conn, tmp, &config)?
     };
-    supervisor::initial_scan(folder_id, tmp, &config, db, cas, app).map_err(|e| e.to_string())?;
+    supervisor::initial_scan(folder_id, tmp, &config, db, cas, app, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| e.to_string())?;
     let (has_surface, has_deep) = {
         let conn = db.lock().map_err(|e| e.to_string())?;
         let files = repo::list_files(&conn, folder_id, false).map_err(|e| e.to_string())?;

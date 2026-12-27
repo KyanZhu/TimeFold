@@ -133,7 +133,7 @@ pub struct Timeline {
 
 fn folder(db: &Connection, id: i64) -> Result<repo::Folder, AppError> {
     let mut folder = repo::get_folder(db, id)?
-        .filter(|f| f.active && f.deleted_at.is_none())
+        .filter(|f| f.deleted_at.is_none())
         .ok_or_else(|| error("Folder not found"))?;
     // The legacy row mapper defaults unreadable settings. Scans and restores
     // must not silently lose exclusions when a config is damaged.
@@ -206,8 +206,7 @@ fn read_point(
     ))
 }
 
-// Include paused and soft-deleted folders. Migration must preserve even
-// the points currently hidden by the timeline.
+// Migration must preserve every point, including inactive folders.
 pub(crate) fn verify_all(db: &Connection, cas: &CasStore) -> Result<(), AppError> {
     let mut stmt = db.prepare("SELECT folder_id,id FROM folder_points")?;
     let mut rows = stmt.query([])?;
@@ -337,6 +336,9 @@ fn capture_checked(
 ) -> Result<Option<i64>, AppError> {
     cas.check_library()?;
     let f = folder(db, folder_id)?;
+    if !f.active {
+        return Err(error("Folder not found"));
+    }
     let auto = source != "manual";
     if auto && (f.paused || matches!(f.config.trigger, BackupTrigger::Manual)) {
         return Ok(None);

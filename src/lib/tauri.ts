@@ -40,7 +40,7 @@ export async function getPlatform(): Promise<string> {
 }
 
 export async function listFolders(): Promise<Folder[]> {
-  return invoke('list_folders');
+  return invoke('list_folders', { includeInactive: true });
 }
 
 export async function listDirectory(root: string, rel: string, globs: string[]): Promise<DirEntryInfo[]> {
@@ -141,9 +141,7 @@ export async function toggleFolderPause(id: number, paused: boolean): Promise<Fo
   return invoke('toggle_folder_pause', { id, paused });
 }
 
-export async function undeleteFolder(id: number): Promise<Folder> {
-  return invoke('undelete_folder', { id });
-}
+export const openStorageLocation = () => invoke<void>('open_storage_location');
 
 export async function listActivityLog(folderId: number, limit?: number): Promise<ActivityEntry[]> {
   return invoke('list_activity_log', { folderId, limit: limit ?? null });

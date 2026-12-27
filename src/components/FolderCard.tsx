@@ -1,16 +1,12 @@
 import { tr, count, locale } from '@/lib/i18n';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Trash2, FolderOpen, Settings2, Pause, Play, History } from 'lucide-react';
+import { Pause } from 'lucide-react';
 import { FolderIcon } from './FolderIcon';
 import type { ActivityEntry, FileEntry, Folder } from '@/lib/types';
-import { useRemoveFolder, useToggleFolderPause, useUndeleteFolder } from '@/hooks/useFolders';
+import { useFolderMenu } from './FolderMenu';
 import { folderTint } from '@/lib/folderAppearance';
 import { formatPath } from '@/lib/tauri';
-import { useContextMenu } from '@/hooks/useContextMenu';
-import { ContextMenu } from './ContextMenu';
-import { ConfirmDialog } from './ConfirmDialog';
-import { useToast } from '@/context/ToastContext';
 import { gsap, dur } from '@/lib/motion';
 
 interface Props {
@@ -74,31 +70,13 @@ function Sparkline({ activity }: { activity?: ActivityEntry[] }) {
 
 export function FolderCard({ folder, files, activity }: Props) {
   const navigate = useNavigate();
-  const remove = useRemoveFolder();
-  const togglePause = useToggleFolderPause();
-  const undelete = useUndeleteFolder();
-  const { menu, open, close } = useContextMenu();
-  const { toast } = useToast();
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const { show, dialogs } = useFolderMenu();
   const isPaused = folder.paused;
-  const isRemoving = remove.isPending && remove.variables === folder.id;
   const fileCount = files?.length;
   const versionCount = files?.reduce((s, f) => s + f.snapshotCount, 0);
 
-  function doRemove() {
-    setConfirmRemove(false);
-    remove.mutate(folder.id, {
-      onSuccess: () => {
-        toast('info', tr('stoppedWatching', folder.displayName), {
-          action: { label: tr('undo'), onClick: () => undelete.mutate(folder.id) },
-          duration: 8000,
-        });
-      },
-    });
-  }
-
   function openFolder() {
-    if (!isRemoving) navigate(`/folder/${folder.id}`);
+    navigate(`/folder/${folder.id}`);
   }
 
   return (
@@ -109,23 +87,11 @@ export function FolderCard({ folder, files, activity }: Props) {
         aria-label={tr('open', folder.displayName)}
         onClick={openFolder}
         onKeyDown={(e) => e.key === 'Enter' && openFolder()}
-        onContextMenu={(e) => open(e, [
-          { label: tr('openLabel'), icon: <FolderOpen size={14} />, onClick: openFolder },
-          { label: tr('recoverFiles'), icon: <History size={14} />, onClick: () => navigate(`/folder/${folder.id}/recover`) },
-          { label: tr('folderSettings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/folder/${folder.id}/settings`) },
-          {
-            label: isPaused ? tr('resumeWatching') : tr('pauseWatching'),
-            icon: isPaused ? <Play size={14} /> : <Pause size={14} />,
-            onClick: () => togglePause.mutate({ id: folder.id, paused: !isPaused }),
-            separator: true,
-          },
-          { label: tr('stopWatching'), icon: <Trash2 size={14} />, variant: 'destructive', onClick: () => setConfirmRemove(true) },
-        ])}
+        onContextMenu={(e) => show(e, folder)}
         className={`group relative flex flex-col gap-4 p-4 rounded-xl bg-card shadow-card cursor-pointer
                     transition-[transform,box-shadow] duration-300 ease-zftm
                     hover:-translate-y-0.5 hover:shadow-card-hover
-                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70
-                    ${isRemoving ? 'opacity-40 pointer-events-none' : ''}`}
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70`}
       >
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-[calc(11px*var(--rs))] bg-foreground/[0.055] shadow-[inset_0_0_0_1px_hsl(var(--line))] grid place-items-center shrink-0">
@@ -167,17 +133,7 @@ export function FolderCard({ folder, files, activity }: Props) {
           <span className="truncate text-faint">{retentionLabel(folder)}</span>
         </div>
       </div>
-      {menu && <ContextMenu {...menu} onClose={close} />}
-      <ConfirmDialog
-        open={confirmRemove}
-        title={tr('stopWatchingTitle', folder.displayName)}
-        confirmLabel={tr('stopWatching')}
-        destructive
-        onConfirm={doRemove}
-        onCancel={() => setConfirmRemove(false)}
-      >
-        {tr('stopWatchingWarning')}
-      </ConfirmDialog>
+      {dialogs}
     </>
   );
 }

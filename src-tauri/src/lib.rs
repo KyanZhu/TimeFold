@@ -175,6 +175,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             storage::storage_ready,
             storage::storage_location,
+            storage::open_storage_location,
             storage::preview_storage,
             storage::migrate_storage,
             storage::storage_quit,
@@ -186,7 +187,6 @@ pub fn run() {
             commands::folders::rename_folder,
             commands::folders::remove_folder,
             commands::folders::toggle_folder_pause,
-            commands::folders::undelete_folder,
             commands::snapshots::list_files,
             commands::snapshots::list_files_paged,
             commands::snapshots::list_snapshots,

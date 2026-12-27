@@ -32,28 +32,28 @@ impl Supervisor {
         Self { stop_flags: HashMap::new() }
     }
 
-    pub fn start_folder(
+    pub fn start_folder<R: Runtime>(
         &mut self,
         folder_id: i64,
         path: PathBuf,
         config: FolderConfig,
         db: Arc<Mutex<Connection>>,
         cas: Arc<CasStore>,
-        app: AppHandle,
-    ) {
-        self.start_folder_on_add(folder_id, path, config, db, cas, app, false);
+        app: AppHandle<R>,
+    ) -> Arc<AtomicBool> {
+        self.start_folder_on_add(folder_id, path, config, db, cas, app, false)
     }
 
-    pub fn start_folder_on_add(
+    pub fn start_folder_on_add<R: Runtime>(
         &mut self,
         folder_id: i64,
         path: PathBuf,
         config: FolderConfig,
         db: Arc<Mutex<Connection>>,
         cas: Arc<CasStore>,
-        app: AppHandle,
+        app: AppHandle<R>,
         first_add: bool,
-    ) {
+    ) -> Arc<AtomicBool> {
         self.stop_folder(folder_id);
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -109,6 +109,7 @@ impl Supervisor {
                 run_interval_thread(folder_id, path3, cfg3, db3, cas3, app3, s, mins);
             });
         }
+        stop
     }
 
     pub fn stop_folder(&mut self, folder_id: i64) {
@@ -162,6 +163,7 @@ fn run_watcher_thread<R: Runtime>(
         }
     };
 
+    if stop.load(Ordering::Relaxed) { return; }
     if let Err(e) = debouncer.watcher().watch(&path, RecursiveMode::Recursive) {
         emit_error(&app, ErrorOccurred {
             code: "WATCHER_START".into(),
@@ -173,7 +175,7 @@ fn run_watcher_thread<R: Runtime>(
 
     let ignore_matcher = IgnoreMatcher::new(&path, &config.ignore_globs);
     tracing::info!("Watcher started for folder {folder_id} at {path:?}");
-    automatic_point(folder_id, scan_source(first_add), &db, &cas, &app);
+    automatic_point(folder_id, scan_source(first_add), &db, &cas, &app, &stop);
 
     while !stop.load(Ordering::Relaxed) {
         match event_rx.recv_timeout(Duration::from_millis(250)) {
@@ -182,10 +184,10 @@ fn run_watcher_thread<R: Runtime>(
                     && e.event.paths.iter().any(|p| !ignore_matcher.is_ignored(p,p.is_dir()) && !crate::util::fs::is_temp_file(p)));
                 for event in events {
                     if stop.load(Ordering::Relaxed) { break; }
-                    handle_event(folder_id, &path, &event, &config, &db, &cas, &app, &ignore_matcher);
+                    handle_event(folder_id, &path, &event, &config, &db, &cas, &app, &ignore_matcher, &stop);
                 }
                 if changed && !stop.load(Ordering::Relaxed) && !matches!(config.trigger, BackupTrigger::Interval { .. }) {
-                    automatic_point(folder_id, "change", &db, &cas, &app);
+                    automatic_point(folder_id, "change", &db, &cas, &app, &stop);
                 }
             }
             Ok(Err(errs)) => {
@@ -205,11 +207,15 @@ fn automatic_point<R: Runtime>(
     db: &Mutex<Connection>,
     cas: &CasStore,
     app: &AppHandle<R>,
+    stop: &AtomicBool,
 ) {
     let result = db
         .lock()
         .map_err(|_| AppError::Other("db lock poisoned".into()))
-        .and_then(|conn| crate::snapshot::folder::capture(&conn, cas, folder_id, source));
+        .and_then(|conn| {
+            if stop.load(Ordering::Relaxed) { return Ok(None); }
+            crate::snapshot::folder::capture(&conn, cas, folder_id, source)
+        });
     match result {
         Ok(Some(_)) => {
             let _ = app.emit("folder:point", folder_id);
@@ -226,13 +232,13 @@ fn automatic_point<R: Runtime>(
     }
 }
 
-fn run_interval_thread(
+fn run_interval_thread<R: Runtime>(
     folder_id: i64,
     path: PathBuf,
     config: FolderConfig,
     db: Arc<Mutex<Connection>>,
     cas: Arc<CasStore>,
-    app: AppHandle,
+    app: AppHandle<R>,
     stop: Arc<AtomicBool>,
     interval_mins: u64,
 ) {
@@ -248,7 +254,7 @@ fn run_interval_thread(
         if elapsed >= tick {
             elapsed = Duration::ZERO;
             if stop.load(Ordering::Relaxed) { break; }
-            run_interval_scan(folder_id, &path, &config, &db, &cas, &app);
+            run_interval_scan(folder_id, &path, &config, &db, &cas, &app, &stop);
         }
     }
     tracing::info!("Interval watcher stopped for folder {folder_id}");
@@ -261,9 +267,10 @@ fn run_interval_scan<R: Runtime>(
     db: &Arc<Mutex<Connection>>,
     cas: &Arc<CasStore>,
     app: &AppHandle<R>,
+    stop: &AtomicBool,
 ) {
     let ignore_matcher = IgnoreMatcher::new(root, &config.ignore_globs);
-    let entries = match collect_files(root, &ignore_matcher, config.max_depth) {
+    let entries = match collect_files(root, &ignore_matcher, config.max_depth, stop) {
         Ok(e) => e,
         Err(e) => {
             tracing::warn!("Interval scan failed to collect files: {e}");
@@ -272,6 +279,7 @@ fn run_interval_scan<R: Runtime>(
     };
 
     for abs_path in entries {
+        if stop.load(Ordering::Relaxed) { return; }
         let rel_path = match abs_path.strip_prefix(root) {
             Ok(r) => r.to_string_lossy().replace('\\', "/"),
             Err(_) => continue,
@@ -297,12 +305,12 @@ fn run_interval_scan<R: Runtime>(
         };
 
         if !skip {
-            if let Err(e) = snapshot_file(folder_id, &abs_path, &rel_path, config, db, cas, app, false, "interval") {
+            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, "interval", false, None, stop) {
                 tracing::debug!("Interval snapshot error for {rel_path}: {e}");
             }
         }
     }
-    automatic_point(folder_id, "interval", db, cas, app);
+    automatic_point(folder_id, "interval", db, cas, app, stop);
 }
 
 
@@ -315,6 +323,7 @@ fn handle_event<R: Runtime>(
     cas: &Arc<CasStore>,
     app: &AppHandle<R>,
     ignore_matcher: &IgnoreMatcher,
+    stop: &AtomicBool,
 ) {
     use notify::EventKind::*;
     for abs_path in &event.event.paths {
@@ -328,7 +337,7 @@ fn handle_event<R: Runtime>(
         if ignore_matcher.is_ignored(abs_path, false) { continue; }
         match &event.event.kind {
             Create(_) | Modify(_) => {
-                if let Err(e) = snapshot_file(folder_id, abs_path, &rel_path, config, db, cas, app, true, "change") {
+                if let Err(e) = snapshot_file_inner(folder_id, abs_path, &rel_path, config, db, cas, app, true, "change", false, None, stop) {
                     tracing::warn!("snapshot error for {rel_path}: {e}");
                 }
             }
@@ -336,12 +345,13 @@ fn handle_event<R: Runtime>(
 
 
                 if abs_path.exists() {
-                    if let Err(e) = snapshot_file(folder_id, abs_path, &rel_path, config, db, cas, app, false, "change") {
+                    if let Err(e) = snapshot_file_inner(folder_id, abs_path, &rel_path, config, db, cas, app, false, "change", false, None, stop) {
                         tracing::warn!("snapshot error for {rel_path}: {e}");
                     }
                     continue;
                 }
                 if let Ok(conn) = db.lock() {
+                    if stop.load(Ordering::Relaxed) { return; }
                     if let Ok(Some(file)) = repo::get_file_by_path(&conn, folder_id, &rel_path) {
                         let now = now_unix();
                         let _ = repo::mark_file_deleted(&conn, file.id, now);
@@ -372,7 +382,7 @@ pub fn snapshot_file<R: Runtime>(
     check_rename: bool,
     source: &str,
 ) -> Result<Option<Snapshot>, AppError> {
-    snapshot_file_inner(folder_id, abs_path, rel_path, config, db, cas, app, check_rename, source, false, None)
+    snapshot_file_inner(folder_id, abs_path, rel_path, config, db, cas, app, check_rename, source, false, None, &AtomicBool::new(false))
 }
 
 pub(crate) fn size_skip_reason(config: &FolderConfig, is_binary: bool, file_size: u64) -> Option<String> {
@@ -396,8 +406,9 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
     source: &str,
     silent: bool,
     manual_request: Option<(i64, Option<&str>)>,
+    stop: &AtomicBool,
 ) -> Result<Option<Snapshot>, AppError> {
-    if !abs_path.exists() {
+    if stop.load(Ordering::Relaxed) || !abs_path.exists() {
         return Ok(None);
     }
 
@@ -432,6 +443,16 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
 
     let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
 
+    // Check this watch's token under the same lock as publication. An old
+    // worker must never write under the new configuration after a quick re-add.
+    if stop.load(Ordering::Relaxed) { return Ok(None); }
+    let folder = repo::get_folder(&conn, folder_id)?
+        .filter(|f| f.deleted_at.is_none())
+        .ok_or_else(|| AppError::NotFound(format!("folder {folder_id}")))?;
+    // An explicitly requested safety copy before restore remains available.
+    if (!folder.active && source != "pre-rewind") || (folder.paused && automatic) {
+        return Ok(None);
+    }
     let existing = repo::get_file_by_path(&conn, folder_id, rel_path)?;
     if let Some((id, _)) = manual_request {
         if source != "manual" || existing.as_ref().map(|f| f.id) != Some(id)
@@ -480,16 +501,14 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
     let in_paused_dir = existing.is_none() && automatic && repo::path_paused(&conn, folder_id, rel_path, false)?;
 
     if check_rename {
-        if let Ok(Some(folder)) = repo::get_folder(&conn, folder_id) {
-            let root = PathBuf::from(&folder.path);
-            if let Ok(true) = rename::detect_and_handle(&conn, app, folder_id, &root, rel_path, &hash) {
-                if in_paused_dir {
-                    if let Ok(Some(moved)) = repo::get_file_by_path(&conn, folder_id, rel_path) {
-                        repo::set_file_override(&conn, moved.id, true)?;
-                    }
+        let root = Path::new(&folder.path);
+        if let Ok(true) = rename::detect_and_handle(&conn, app, folder_id, root, rel_path, &hash) {
+            if in_paused_dir {
+                if let Some(moved) = repo::get_file_by_path(&conn, folder_id, rel_path)? {
+                    repo::set_file_override(&conn, moved.id, true)?;
                 }
-                return Ok(None);
             }
+            return Ok(None);
         }
     }
 
@@ -534,7 +553,9 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
         repo::set_snapshot_note(&tx, snap.id, Some(note))?;
         snap.note = Some(note.to_owned());
     }
-    retention::enforce(&tx, cas, file.id, &config.retention)?;
+    if folder.active {
+        retention::enforce(&tx, cas, file.id, &config.retention)?;
+    }
     if manual_request.is_some() && repo::get_snapshot(&tx, snap.id)?.is_none() {
         return Err(AppError::Other("No snapshot created".into()));
     }
@@ -582,8 +603,9 @@ pub fn initial_scan<R: Runtime>(
     db: &Arc<Mutex<Connection>>,
     cas: &Arc<CasStore>,
     app: &AppHandle<R>,
+    stop: &AtomicBool,
 ) -> Result<(), AppError> {
-    scan_on_add(folder_id, root, config, db, cas, app, true)
+    scan_on_add(folder_id, root, config, db, cas, app, true, stop)
 }
 
 pub fn scan_on_add<R: Runtime>(
@@ -594,9 +616,11 @@ pub fn scan_on_add<R: Runtime>(
     cas: &Arc<CasStore>,
     app: &AppHandle<R>,
     first_add: bool,
+    stop: &AtomicBool,
 ) -> Result<(), AppError> {
+    if stop.load(Ordering::Relaxed) { return Ok(()); }
     let ignore_matcher = IgnoreMatcher::new(root, &config.ignore_globs);
-    let entries = collect_files(root, &ignore_matcher, config.max_depth)?;
+    let entries = collect_files(root, &ignore_matcher, config.max_depth, stop)?;
     let total = entries.len() as u64;
 
 
@@ -609,6 +633,7 @@ pub fn scan_on_add<R: Runtime>(
     let mut new_count: u64 = 0;
 
     for (i, abs_path) in entries.into_iter().enumerate() {
+        if stop.load(Ordering::Relaxed) { return Ok(()); }
         let rel_path = match abs_path.strip_prefix(root) {
             Ok(r) => r.to_string_lossy().replace('\\', "/"),
             Err(_) => continue,
@@ -626,7 +651,7 @@ pub fn scan_on_add<R: Runtime>(
 
         } else {
 
-            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, scan_source(first_add), true, None) {
+            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, scan_source(first_add), true, None, stop) {
                 tracing::debug!("initial_scan: skipped {rel_path}: {e}");
             } else {
                 new_count += 1;
@@ -647,6 +672,7 @@ pub fn scan_on_add<R: Runtime>(
 
 
     if let Ok(conn) = db.lock() {
+        if stop.load(Ordering::Relaxed) { return Ok(()); }
         let _ = repo::log_activity(
             &conn, folder_id, now_unix(), "scan_complete", None,
             Some(&format!("total={total} new_or_changed={new_count}")), None,
@@ -659,9 +685,9 @@ pub fn scan_on_add<R: Runtime>(
 }
 
 
-fn collect_files(root: &std::path::Path, ignore: &IgnoreMatcher, max_depth: Option<u32>) -> Result<Vec<PathBuf>, AppError> {
+fn collect_files(root: &std::path::Path, ignore: &IgnoreMatcher, max_depth: Option<u32>, stop: &AtomicBool) -> Result<Vec<PathBuf>, AppError> {
     let mut out = Vec::new();
-    collect_recursive(root, root, ignore, &mut out, 0, max_depth)?;
+    collect_recursive(root, root, ignore, &mut out, 0, max_depth, stop)?;
     Ok(out)
 }
 
@@ -672,12 +698,14 @@ fn collect_recursive(
     out: &mut Vec<PathBuf>,
     depth: u32,
     max_depth: Option<u32>,
+    stop: &AtomicBool,
 ) -> Result<(), AppError> {
     if let Some(max) = max_depth {
         if depth >= max {
             return Ok(());
         }
     }
+    if stop.load(Ordering::Relaxed) { return Ok(()); }
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) => {
@@ -686,6 +714,7 @@ fn collect_recursive(
         }
     };
     for entry in entries {
+        if stop.load(Ordering::Relaxed) { break; }
         let entry = match entry {
             Ok(e) => e,
             Err(_) => continue,
@@ -695,7 +724,7 @@ fn collect_recursive(
         let is_dir = meta.is_dir();
         if ignore.is_ignored(&path, is_dir) { continue; }
         if is_dir {
-            collect_recursive(root, &path, ignore, out, depth + 1, max_depth)?;
+            collect_recursive(root, &path, ignore, out, depth + 1, max_depth, stop)?;
         } else {
             out.push(path);
         }
@@ -830,7 +859,7 @@ mod tests {
             for p in paths { ev = ev.add_path(p.to_path_buf()); }
             let ignore = IgnoreMatcher::new(&self.root, &self.config.ignore_globs);
             handle_event(self.folder_id, &self.root, &DebouncedEvent::new(ev, Instant::now()),
-                         &self.config, &self.db, &self.cas, self.app.handle(), &ignore);
+                         &self.config, &self.db, &self.cas, self.app.handle(), &ignore, &AtomicBool::new(false));
         }
 
         fn listed(&self) -> Vec<String> {
@@ -946,6 +975,33 @@ mod tests {
 
 
     #[test]
+    fn unmonitor_discards_stale_scans_even_after_readd() {
+        let env = setup();
+        let id = env.folder_id;
+        let app = env.app.handle();
+        let mut sup = Supervisor::new();
+        let config = FolderConfig { trigger: BackupTrigger::Manual, ..Default::default() };
+        let old = sup.start_folder(id, env.root.clone(), config, env.db.clone(), env.cas.clone(), app.clone());
+        {
+            let conn = env.db.lock().unwrap();
+            repo::stop_watching(&conn, id).unwrap();
+            sup.stop_folder(id);
+            repo::revive_folder(&conn, id, &env.config).unwrap();
+        }
+        let path = env.root.join("stale.txt");
+        std::fs::write(&path, "ignored by old watch").unwrap();
+        initial_scan(id, &env.root, &env.config, &env.db, &env.cas, app, &old).unwrap();
+        run_interval_scan(id, &env.root, &env.config, &env.db, &env.cas, app, &old);
+        automatic_point(id, "change", &env.db, &env.cas, app, &old);
+        let pending = snapshot_file_inner(
+            id, &path, "stale.txt", &env.config, &env.db, &env.cas, app,
+            true, "change", false, None, &old,
+        ).unwrap();
+        assert!(pending.is_none() && env.listed().is_empty());
+        assert_eq!(env.db.lock().unwrap().query_row("SELECT COUNT(*) FROM folder_points", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
     fn app_data_folder_inside_watched_folder_is_never_snapshotted() {
         let env = setup();
         let data = env.root.join("com.zfiletimemachine.ZFileTimeMachine");
@@ -958,7 +1014,7 @@ mod tests {
 
         env.fire(EventKind::Create(CreateKind::File), &[&blob]);
         env.fire(EventKind::Modify(ModifyKind::Any), &[&data.join("db.sqlite-wal")]);
-        initial_scan(env.folder_id, &env.root, &env.config, &env.db, &env.cas, env.app.handle()).unwrap();
+        initial_scan(env.folder_id, &env.root, &env.config, &env.db, &env.cas, env.app.handle(), &AtomicBool::new(false)).unwrap();
 
         assert_eq!(env.listed(), vec!["settings.plist"]);
     }
@@ -999,7 +1055,7 @@ mod tests {
     #[test]
     fn readded_folder_scan_and_new_files_are_not_part_of_the_first_batch() {
         let e = setup();
-        let scan = |fresh| scan_on_add(e.folder_id, &e.root, &e.config, &e.db, &e.cas, e.app.handle(), fresh).unwrap();
+        let scan = |fresh| scan_on_add(e.folder_id, &e.root, &e.config, &e.db, &e.cas, e.app.handle(), fresh, &AtomicBool::new(false)).unwrap();
         std::fs::write(e.root.join("first"), "original").unwrap();
         scan(true);
         std::fs::write(e.root.join("second"), "later").unwrap();

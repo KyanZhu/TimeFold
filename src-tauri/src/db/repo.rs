@@ -166,7 +166,7 @@ fn map_snapshot(row: &Row) -> rusqlite::Result<Snapshot> {
 
 pub fn folder_path_exists(conn: &Connection, path: &str) -> Result<bool, AppError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM folders WHERE path = ?1 AND deleted_at IS NULL",
+        "SELECT COUNT(*) FROM folders WHERE path = ?1 AND active = 1 AND deleted_at IS NULL",
         params![path],
         |r| r.get(0),
     ).map_err(AppError::Database)?;
@@ -187,7 +187,7 @@ pub fn get_folder_by_path(conn: &Connection, path: &str) -> Result<Option<Folder
 pub fn revive_folder(conn: &Connection, id: i64, config: &FolderConfig) -> Result<(), AppError> {
     let config_json = serde_json::to_string(config)?;
     conn.execute(
-        "UPDATE folders SET deleted_at = NULL, config_json = ?1, active = 1 WHERE id = ?2",
+        "UPDATE folders SET deleted_at = NULL, config_json = ?1, active = 1, paused = 0 WHERE id = ?2",
         params![config_json, id],
     )?;
     Ok(())
@@ -265,17 +265,17 @@ pub fn delete_folder(conn: &Connection, id: i64) -> Result<(), AppError> {
 }
 
 
-pub fn soft_delete_folder(conn: &Connection, id: i64, at: i64) -> Result<(), AppError> {
-    conn.execute("UPDATE folders SET deleted_at = ?1 WHERE id = ?2", params![at, id])?;
+// An inactive folder still owns its files, notes and sealed folder points.
+// Keep it out of the legacy deletion queue.
+pub fn stop_watching(conn: &Connection, id: i64) -> Result<(), AppError> {
+    if conn.execute(
+        "UPDATE folders SET active = 0, paused = 0 WHERE id = ?1 AND active = 1 AND deleted_at IS NULL",
+        [id],
+    )? != 1 {
+        return Err(AppError::NotFound(format!("folder {id}")));
+    }
     Ok(())
 }
-
-
-pub fn undelete_folder(conn: &Connection, id: i64) -> Result<(), AppError> {
-    conn.execute("UPDATE folders SET deleted_at = NULL WHERE id = ?1", params![id])?;
-    Ok(())
-}
-
 
 pub fn hard_delete_folder(conn: &Connection, id: i64) -> Result<(), AppError> {
     conn.execute("DELETE FROM folders WHERE id = ?1", params![id])?;
@@ -283,18 +283,9 @@ pub fn hard_delete_folder(conn: &Connection, id: i64) -> Result<(), AppError> {
 }
 
 
-pub fn purge_stale_deletions(conn: &Connection) -> Result<u64, AppError> {
-    let cutoff = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64 - 7 * 24 * 3600 * 1000;
-    let n = conn.execute(
-        "DELETE FROM folders WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
-        params![cutoff],
-    )?;
-    Ok(n as u64)
+pub fn monitored_folders(conn: &Connection) -> Result<Vec<Folder>, AppError> {
+    Ok(list_folders(conn)?.into_iter().filter(|f| f.active).collect())
 }
-
 
 pub fn toggle_folder_pause(conn: &Connection, id: i64, paused: bool) -> Result<(), AppError> {
     conn.execute("UPDATE folders SET paused = ?1 WHERE id = ?2", params![paused as i64, id])?;
@@ -781,7 +772,8 @@ pub fn search_notes(conn: &Connection, folder_id: i64, query: &str) -> Result<Ve
 
 pub fn cleanup_orphaned_files(conn: &Connection) -> Result<u64, AppError> {
     let n = conn.execute(
-        "DELETE FROM files WHERE id NOT IN (SELECT DISTINCT file_id FROM snapshots)",
+        "DELETE FROM files WHERE id NOT IN (SELECT DISTINCT file_id FROM snapshots)
+         AND folder_id IN (SELECT id FROM folders WHERE active=1 AND deleted_at IS NULL)",
         [],
     )?;
     Ok(n as u64)

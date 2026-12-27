@@ -194,7 +194,7 @@ export function FolderRecover() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const { data: folders } = useFolders();
+  const { data: folders } = useFolders(true);
   const folder = folders?.find((f) => f.id === folderId);
   const isOnChange = folder?.config.trigger.type === 'OnChange';
 
@@ -335,7 +335,7 @@ export function FolderRecover() {
       selectedPaths: Array.from(selected),
       snapshotPoint,
       ignorePatterns: patterns.length ? patterns : undefined,
-      includeDeleted: inclDeleted || undefined,
+      includeDeleted: folder?.active === false || inclDeleted || undefined,
       conflictPolicy: policy ?? conflictPolicy ?? undefined,
       perFileSnapshots: overrides.size ? Object.fromEntries(overrides) : undefined,
     };
@@ -643,10 +643,12 @@ export function FolderRecover() {
                         </div>
                       )}
 
-                      <label className="flex items-center gap-3 cursor-pointer">
-                        <span className="flex-1 text-sm">{tr('includeFilesDeletedAfterThisTime')}</span>
-                        <Switch checked={inclDeleted} onChange={setInclDeleted} label={tr('includeFilesDeletedAfterThisTime')} />
-                      </label>
+                      {folder?.active !== false && (
+                        <label className="flex items-center gap-3 cursor-pointer">
+                          <span className="flex-1 text-sm">{tr('includeFilesDeletedAfterThisTime')}</span>
+                          <Switch checked={inclDeleted} onChange={setInclDeleted} label={tr('includeFilesDeletedAfterThisTime')} />
+                        </label>
+                      )}
                     </div>
                   )}
                 </Section>

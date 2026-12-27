@@ -123,7 +123,7 @@ function RestoreSheet({ open, file, snapshot, stats, pending, onCancel, onConfir
   );
 }
 
-export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath: string }) {
+export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; folderPath: string; archived: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
@@ -155,7 +155,8 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
   const isImage = isPreviewableImage(file.relPath);
 
   const statsById = useMemo(() => new Map((lineStats ?? []).map((s) => [s.snapshotId, s])), [lineStats]);
-  const current = useMemo(() => snapshots?.find((s) => s.contentHash === file.currentHash), [snapshots, file.currentHash]);
+  // The last recorded hash cannot represent live bytes after monitoring stops.
+  const current = useMemo(() => archived ? undefined : snapshots?.find((s) => s.contentHash === file.currentHash), [archived, snapshots, file.currentHash]);
 
   const visible = useMemo(() => {
     if (!snapshots) return [];
@@ -297,7 +298,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         <h2 className="text-lg font-semibold truncate selectable" title={file.relPath}>{name}</h2>
         <div className="flex items-center gap-2 mt-0.5 min-w-0">
           <CopyPath path={joinPath(folderPath, file.relPath)} display={dir ? `${dir}/` : tr('topLevelOfTheFolder')} mono={!!dir} className="text-xs" />
-          {file.noAutoSnapshot && (
+          {!archived && file.noAutoSnapshot && (
             <span className="shrink-0 inline-flex items-center gap-1 h-[18px] px-1.5 rounded-[calc(5px*var(--rs))] text-2xs text-muted-foreground bg-foreground/[0.06]">
               <Pause size={9} />{tr('automaticVersionsPaused')}
             </span>
@@ -305,20 +306,22 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         </div>
       </div>
       <div className="flex items-center gap-0.5 shrink-0 -mr-1">
-        <IconButton
-          label={tr('saveAVersionNow')}
-          disabled={manualSnap.isPending}
-          onClick={() => manualSnap.request(file)}
-        >
-          <Camera size={16} />
-        </IconButton>
-        <IconButton
-          label={file.noAutoSnapshot ? tr('resumeAutomaticVersions') : tr('pauseAutomaticVersions')}
-          active={file.noAutoSnapshot}
-          onClick={() => setOverride.mutate({ id: file.id, noAutoSnapshot: !file.noAutoSnapshot })}
-        >
-          {file.noAutoSnapshot ? <Play size={16} /> : <Pause size={16} />}
-        </IconButton>
+        {!archived && <>
+          <IconButton
+            label={tr('saveAVersionNow')}
+            disabled={manualSnap.isPending}
+            onClick={() => manualSnap.request(file)}
+          >
+            <Camera size={16} />
+          </IconButton>
+          <IconButton
+            label={file.noAutoSnapshot ? tr('resumeAutomaticVersions') : tr('pauseAutomaticVersions')}
+            active={file.noAutoSnapshot}
+            onClick={() => setOverride.mutate({ id: file.id, noAutoSnapshot: !file.noAutoSnapshot })}
+          >
+            {file.noAutoSnapshot ? <Play size={16} /> : <Pause size={16} />}
+          </IconButton>
+        </>}
         <span className="w-8 h-8 grid place-items-center">
           <NoteEditor
             initialNote={file.note}
@@ -401,7 +404,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         <div className="px-4 py-10 text-center">
           <History size={20} className="mx-auto text-faint mb-2" />
           <p className="text-sm text-muted-foreground">{tr('noVersionsYet')}</p>
-          <p className="text-xs text-faint mt-1">{tr('firstVersionHint')}</p>
+          {!archived && <p className="text-xs text-faint mt-1">{tr('firstVersionHint')}</p>}
         </div>
       )}
       {!isLoading && snapshots && snapshots.length > 0 && visible.length === 0 && (

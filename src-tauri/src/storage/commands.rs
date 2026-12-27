@@ -53,6 +53,50 @@ pub fn storage_location(storage: State<Mutex<Storage>>) -> Response<Location> {
     })
 }
 
+// Resolve the active library again at click time. The UI cannot supply an
+// arbitrary path, and a disconnected or substituted drive fails closed.
+#[tauri::command]
+pub fn open_storage_location(storage: State<Mutex<Storage>>) -> Response<()> {
+    let path = storage_location(storage)?.path;
+    open_directory(&path)
+}
+
+#[cfg(windows)]
+fn open_directory(path: &Path) -> Response<()> {
+    use std::{os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: wide is NUL terminated and remains alive throughout the call.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            windows_sys::w!("open"),
+            wide.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result <= 32 {
+        return Err(format!("ShellExecuteW ({result})"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_directory(path: &Path) -> Response<()> {
+    let command = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let status = std::process::Command::new(command)
+        .arg(path)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("{command} ({status})"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn preview_storage(app: AppHandle, chosen: Option<PathBuf>) -> Response<Plan> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -124,6 +168,34 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
     #[cfg(not(windows))]
     let (storage, conn, notice) =
         Storage::start(default).map_err(|e| format!("{} — {e}", default.display()))?;
+    let library = start_monitoring(app, storage, conn)?;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use tauri_plugin_dialog::DialogExt;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            if let Err(e) = library.check() {
+                if let Ok(mut sup) = app.state::<AppState>().supervisor.lock() {
+                    sup.stop_all();
+                }
+                let message=format!(
+                    "Storage unavailable. Reconnect the drive and reopen the app.\n存储不可用。请重新连接磁盘并重新打开应用。\n{}\n{e}",
+                    library.path.display()
+                );
+                app.dialog().message(message).blocking_show();
+                app.exit(1);
+                break;
+            }
+        }
+    });
+    Ok(notice)
+}
+
+fn start_monitoring<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    storage: Storage,
+    conn: Connection,
+) -> Response<Library> {
     ignore::protect_path(&receipts(&storage.default));
     for lib in &storage.history {
         ignore::protect_path(&lib.path);
@@ -135,7 +207,7 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
         .map(|s| s.close_to_tray)
         .unwrap_or(true);
     let cas = Arc::new(CasStore::managed(library.clone()));
-    let folders = db::repo::list_folders(&conn)?;
+    let folders = db::repo::monitored_folders(&conn)?;
     // Check legacy watches too, before any purge or watcher can touch a
     // protected library, including retained sources and activation records.
     for folder in &folders {
@@ -144,7 +216,6 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
             ignore::check_watch(path)?;
         }
     }
-    db::repo::purge_stale_deletions(&conn)?;
     for folder in &folders {
         supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));
     }
@@ -173,24 +244,8 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
             );
         }
     }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        use tauri_plugin_dialog::DialogExt;
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            if let Err(e) = library.check() {
-                if let Ok(mut sup) = app.state::<AppState>().supervisor.lock() {
-                    sup.stop_all();
-                }
-                let message=format!(
-                    "Storage unavailable. Reconnect the drive and reopen the app.\n存储不可用。请重新连接磁盘并重新打开应用。\n{}\n{e}",
-                    library.path.display()
-                );
-                app.dialog().message(message).blocking_show();
-                app.exit(1);
-                break;
-            }
-        }
-    });
-    Ok(notice)
+    Ok(library)
 }
+
+#[cfg(test)]
+mod unmonitor_tests;

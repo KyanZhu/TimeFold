@@ -1,7 +1,7 @@
 import { diagnostic } from '@/lib/diagnostic';
 import { tr, count, locale, useLanguage, syncLanguage, type Preference } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Sparkles, Palette, HardDrive, Wrench, Filter, Database, CheckCircle2, XCircle,
   FlaskConical, RefreshCw, ScanSearch, MonitorDot, Trash2, History, Code2, BookOpen, Camera, TriangleAlert,
@@ -528,7 +528,7 @@ function FolderSettingsPage({ folderId }: { folderId: number }) {
   const section: FolderSection = requested && FOLDER_SECTIONS.some((s) => s.id === requested) ? requested : 'general';
   const setSection = (s: FolderSection) => setParams((p) => { p.set('section', s); return p; }, { replace: true });
 
-  const { data: folders } = useFolders();
+  const { data: folders } = useFolders(true);
   const folder = folders?.find((f) => f.id === folderId);
   const update = useUpdateFolderConfig();
   const rename = useRenameFolder();
@@ -579,6 +579,8 @@ function FolderSettingsPage({ folderId }: { folderId: number }) {
   const [{ folderIcons }] = useAppearance();
   const tk = config ? triggerKind(config.trigger) : 'change';
   const rk = config ? retentionKind(config.retention) : 'count';
+
+  if (folder?.active === false) return <Navigate to={'/folder/' + folderId} replace />;
 
   function setTriggerKind(k: TriggerKind) {
     if (!config) return;
