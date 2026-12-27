@@ -97,16 +97,20 @@ pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
 pub(super) fn check_watches(conn: &Connection, target: &Path) -> Result<()> {
     let mut stmt = conn.prepare("SELECT path FROM folders WHERE deleted_at IS NULL")?;
     for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        let path = PathBuf::from(row?);
-        let canonical = crate::watcher::ignore::strip_verbatim(
-            path.canonicalize().unwrap_or_else(|_| path.clone()),
-        );
-        if overlaps(&path, target) || overlaps(&canonical, target) {
-            return fail(format!(
-                "Overlaps a watched folder / 与监控目录重叠 {}",
-                path.display()
-            ));
-        }
+        check_watch_path(Path::new(&row?), target)?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_watch_path(path: &Path, target: &Path) -> Result<()> {
+    let canonical = crate::watcher::ignore::strip_verbatim(
+        path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+    );
+    if overlaps(path, target) || overlaps(&canonical, target) {
+        return fail(format!(
+            "Overlaps a watched folder / 与监控目录重叠 {}",
+            path.display()
+        ));
     }
     Ok(())
 }

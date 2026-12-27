@@ -3,7 +3,7 @@
 use super::*;
 
 const CONFLICT: &str = "Conflicting backup locations. Keep both copies and check the storage records / 备份位置冲突，请保留两份数据并核对存储记录";
-const STAGE: &str = "The current library contains the default path. First use Choose folder to migrate to a separate empty folder outside TimeFold. After verification, move back to default. Keep the original folder / 当前库包含默认路径。请先用“选择文件夹”迁移到 TimeFold 以外的独立空文件夹，校验完成后再点“迁回默认位置”。请保留原目录";
+const STAGE: &str = "The current library contains the default path. First use Migrate database to migrate to a separate empty folder outside TimeFold. After verification, move back to default. Keep the original folder / 当前库包含默认路径。请先用“迁移数据库”迁移到 TimeFold 以外的独立空文件夹，校验完成后再点“迁回默认位置”。请保留原目录";
 
 fn occupied(path: &Path) -> Result<bool> {
     paths::check_components(path)?;
@@ -16,6 +16,17 @@ impl Storage {
         legacy: &Path,
         local: &Path,
     ) -> Result<(Self, Connection, Option<Notice>)> {
+        let (control, preferred) = Self::locations(legacy, local)?;
+        Self::start_at(&control, &preferred).map_err(|e| {
+            AppError::Other(format!(
+                "Open storage / 打开存储记录 {}: {e}",
+                control.display()
+            ))
+        })
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn locations(legacy: &Path, local: &Path) -> Result<(PathBuf, PathBuf)> {
         // Match the spelling used by canonicalized, previously selected
         // libraries, even when only the parent exists (e.g. timeFOLD).
         let resolve = |path: PathBuf| -> Result<PathBuf> {
@@ -57,12 +68,7 @@ impl Storage {
                 root.display()
             ));
         }
-        Self::start_at(control, &preferred).map_err(|e| {
-            AppError::Other(format!(
-                "Open storage / 打开存储记录 {}: {e}",
-                control.display()
-            ))
-        })
+        Ok((control.to_owned(), preferred))
     }
 
     pub(super) fn at_default(&self) -> bool {

@@ -18,7 +18,15 @@ import type {
 } from './types';
 
 
-export interface StorageNotice { source: string; target: string; error: string | null }
+interface Library { path: string; id: string; default: boolean }
+export interface LibrarySelection {
+  source: Library; target: Library; recovery: boolean;
+  identity: string[]; digest: string;
+  folders: number; watching: number; versions: number; points: number; notes: number; latest: number | null;
+}
+export const previewLibrary = (chosen: string) => invoke<LibrarySelection>('preview_library', { chosen });
+export const selectLibrary = (plan: LibrarySelection) => invoke<void>('select_library', { plan });
+export interface StorageNotice { selection: boolean; source: string; target: string; error: string | null }
 export interface StoragePlan {
   source: string; sourceId: string; target: string; id: string; directoryId: string;
   default: boolean; bytes: number; free: number;

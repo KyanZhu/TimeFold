@@ -12,9 +12,9 @@ use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
 
 fn start(base: &Path) -> tauri::App<MockRuntime> {
     let (storage, conn, notice) = Storage::start(base).unwrap();
-    assert!(notice.and_then(|n| n.error).is_none());
+    assert!(notice.as_ref().is_none_or(|n| n.error.is_none()));
     let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-    start_monitoring(app.handle(), storage, conn).unwrap();
+    start_monitoring(app.handle(), storage, conn, notice.as_ref()).unwrap();
     app
 }
 

@@ -1,6 +1,7 @@
 import { HardDrive } from 'lucide-react';
 import { tr } from '@/lib/i18n';
 import { storageQuit, type StorageNotice } from '@/lib/tauri';
+import { SelectLibrary } from './settings/SelectLibrary';
 import { Button } from './ui/Button';
 
 export function StorageStartup({ failure, notice, onContinue }: {
@@ -9,6 +10,7 @@ export function StorageStartup({ failure, notice, onContinue }: {
   onContinue?: () => void;
 }) {
   const title = failure ? tr('storageUnavailable') : !notice ? tr('storageOpening')
+    : notice.selection ? tr(notice.error ? 'selectionStopped' : 'selectionSucceeded')
     : notice.error ? tr('migrationStopped') : tr('migrationSucceeded');
   return (
     <main className="h-screen grid place-items-center px-8" data-tauri-drag-region>
@@ -20,9 +22,12 @@ export function StorageStartup({ failure, notice, onContinue }: {
           <p>{tr(notice.error ? 'storageTo' : 'storageFrom')}<br />{notice.error ? notice.target : notice.source}</p>
         </div>}
         <p className="text-sm text-muted-foreground">
-          {failure ? tr('storageRecovery') : !notice ? tr('storageWait') : notice.error ? tr('migrationRetry') : tr('migrationKeep')}
+          {failure ? tr('storageRecovery') : !notice ? tr('storageWait')
+            : notice.selection ? tr(notice.error ? 'selectionRetry' : 'selectionKeep')
+            : notice.error ? tr('migrationRetry') : tr('migrationKeep')}
         </p>
         {(failure || notice?.error) && <p className="text-xs break-all select-text text-destructive">{failure || notice?.error}</p>}
+        {failure && <SelectLibrary recovery />}
         {failure && <Button onClick={() => void storageQuit()}>{tr('quit')}</Button>}
         {notice && <Button onClick={onContinue}>{tr('continueStorage')}</Button>}
       </section>

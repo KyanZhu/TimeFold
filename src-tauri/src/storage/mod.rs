@@ -16,7 +16,11 @@ mod defaults;
 pub(crate) mod paths;
 #[cfg(windows)]
 pub(crate) mod restart;
+mod select;
 mod transfer;
+pub use select::Selection;
+#[cfg(test)]
+mod select_tests;
 pub use commands::*;
 #[cfg(all(test, windows))]
 mod restart_tests;
@@ -27,6 +31,7 @@ mod tests;
 
 type Result<T> = std::result::Result<T, AppError>;
 const LOG: &str = ".storage-v1";
+const COPYING: &str = ".storage-copying";
 const MARKER: &str = "cas/.library-id";
 const KEY: &str = "storage_library_id";
 const NONEMPTY: &str = "Choose an empty folder / 请选择空目录";
@@ -237,6 +242,7 @@ fn capacity(bytes: u64, free: u64) -> Result<()> {
 enum Phase {
     Preparing { fresh: bool },
     Ready,
+    Selecting(Selection),
     Queued(Plan),
     Copying(Plan),
 }
@@ -245,6 +251,9 @@ enum Phase {
 struct Record {
     active: Library,
     phase: Phase,
+    // Preserve soft-deleted history after a reconnect, also across migrations.
+    #[serde(default)]
+    preserve_history: bool,
 }
 
 pub struct Storage {
@@ -252,6 +261,7 @@ pub struct Storage {
     preferred: PathBuf,
     seq: usize,
     history: Vec<Library>,
+    incomplete: Vec<String>,
     record: Record,
 }
 
@@ -265,10 +275,16 @@ fn receipts(default: &Path) -> PathBuf {
 
 impl Storage {
     fn check_receipts(&self) -> Result<()> {
+        self.receipts_match(true)
+    }
+
+    fn receipts_match(&self, repair: bool) -> Result<()> {
         let dir = receipts(&self.default);
         paths::check_components(&dir)?;
-        fs::create_dir_all(&dir)?;
-        paths::sync_dir(dir.parent().unwrap())?;
+        if repair {
+            fs::create_dir_all(&dir)?;
+            paths::sync_dir(dir.parent().unwrap())?;
+        }
         let mut count = 0;
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
@@ -283,7 +299,7 @@ impl Storage {
         }
         for (i, library) in self.history.iter().enumerate() {
             let path = dir.join(format!("{i:012}.json"));
-            if i < count {
+            if i < count || !repair {
                 if &serde_json::from_slice::<Library>(&fs::read(path)?)? != library {
                     return fail(CHANGED);
                 }
@@ -313,31 +329,51 @@ impl Storage {
         }
         entries.sort();
         let mut history = vec![];
-        let mut record = None;
+        let mut record: Option<Record> = None;
+        let mut incomplete = vec![];
         for (seq, path) in entries.iter().enumerate() {
             if path != &log.join(format!("{seq:012}.json")) {
                 return fail("Incomplete storage log / 存储记录不完整");
             }
             let next: Record = serde_json::from_slice(&fs::read(path)?)?;
+            if let Some(Record {
+                phase: Phase::Copying(plan),
+                active,
+                ..
+            }) = &record
+            {
+                if active == &next.active {
+                    incomplete.push(plan.id.clone());
+                }
+            }
             if history.last() != Some(&next.active) {
                 if history.is_empty() && (next.active.path != default || !next.active.default) {
                     return fail(CHANGED);
                 }
-                if history
-                    .iter()
-                    .any(|lib: &Library| lib.path == next.active.path || lib.id == next.active.id)
-                {
-                    return fail(CHANGED);
-                }
-                if let Some(Record {
-                    phase: Phase::Copying(plan),
-                    ..
-                }) = &record
-                {
-                    if plan.library() != next.active {
-                        return fail(CHANGED);
+                let valid = match &record {
+                    Some(Record {
+                        phase: Phase::Selecting(plan),
+                        active,
+                        ..
+                    }) => {
+                        plan.source == *active
+                            && plan.target == next.active
+                            && next.phase == Phase::Ready
+                            && next.preserve_history
                     }
-                } else if !history.is_empty() {
+                    Some(Record {
+                        phase: Phase::Copying(plan),
+                        ..
+                    }) => {
+                        plan.library() == next.active
+                            && !history.iter().any(|lib: &Library| {
+                                lib.path == next.active.path || lib.id == next.active.id
+                            })
+                    }
+                    None => true,
+                    Some(_) => false,
+                };
+                if !valid {
                     return fail(CHANGED);
                 }
                 history.push(next.active.clone());
@@ -349,6 +385,7 @@ impl Storage {
             preferred: default.into(),
             seq: entries.len(),
             history,
+            incomplete,
             record,
         }))
     }
@@ -366,10 +403,21 @@ impl Storage {
     fn commit(&mut self, active: Library, phase: Phase) -> Result<()> {
         let log = self.checked_log()?;
         let temp = log.join(format!("{}.tmp", new_id()));
-        let record = Record { active, phase };
+        let preserve_history = self.record.preserve_history
+            || (self.record.active != active && matches!(self.record.phase, Phase::Selecting(_)));
+        let record = Record {
+            active,
+            phase,
+            preserve_history,
+        };
         write_new(&temp, &serde_json::to_vec_pretty(&record)?)?;
         paths::publish(&temp, &log.join(format!("{:012}.json", self.seq)))?;
         self.seq += 1;
+        if let Phase::Copying(plan) = &self.record.phase {
+            if record.active == self.record.active {
+                self.incomplete.push(plan.id.clone());
+            }
+        }
         if self.history.last() != Some(&record.active) {
             self.history.push(record.active.clone());
         }
@@ -417,9 +465,11 @@ impl Storage {
             default,
             seq: 0,
             history: vec![],
+            incomplete: vec![],
             record: Record {
                 active,
                 phase: Phase::Ready,
+                preserve_history: false,
             },
         };
         storage.phase(Phase::Preparing { fresh })?;
@@ -530,7 +580,7 @@ impl Storage {
     // Once copying begins, a crash must not retry into a partial directory.
     fn resume(&mut self, mut conn: Connection) -> Result<(Connection, Option<Notice>)> {
         let plan = match self.record.phase.clone() {
-            Phase::Preparing { .. } => return fail(CHANGED),
+            Phase::Preparing { .. } | Phase::Selecting(_) => return fail(CHANGED),
             Phase::Ready => return Ok((conn, None)),
             Phase::Copying(plan) => {
                 self.phase(Phase::Ready)?;
@@ -548,9 +598,10 @@ impl Storage {
             .and_then(|_| transfer::transfer(&self.record.active, &plan));
         match result {
             Ok(dest) => {
-                // Last fallible action. If publication is ambiguous, abort
+                // If publication or finalization is ambiguous, abort
                 // startup. Only reading the log again can decide the winner.
                 self.commit(plan.library(), Phase::Ready)?;
+                transfer::finish_copy(&self.record.active)?;
                 Ok((dest, Some(Notice::new(plan, None))))
             }
             Err(error) => {
@@ -589,10 +640,18 @@ impl Storage {
             storage.finish_setup(fresh)?;
         }
         storage.check_receipts()?;
+        if let Phase::Selecting(plan) = storage.record.phase.clone() {
+            return storage.resume_selection(plan);
+        }
         let active = &storage.record.active;
         let conn = active
             .open()
             .map_err(|e| AppError::Other(format!("{} — {e}", active.path.display())))?;
+        // The journal may have been published just before an interrupted
+        // migration exited. Only its committed destination can finish the copy.
+        if storage.history.len() > 1 {
+            transfer::finish_copy(active)?;
+        }
         if active.path != storage.default {
             paths::check_watches(&conn, &active.path)?;
         }

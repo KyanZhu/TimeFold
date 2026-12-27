@@ -13,6 +13,7 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { language: 'en' } });
   globalThis.document = { documentElement: {} };
   globalThis.window = {
+    matchMedia: () => ({ matches: true }),
     __TAURI_INTERNALS__: {
       async invoke(command, args) {
         if (command === 'sync_language') return args.preference;
@@ -33,6 +34,11 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
   await api.previewStorage(null);
   assert.deepEqual(calls.slice(1), [['migrate_storage', { plan }], ['preview_storage', { chosen: null }]]);
 
+  const selection = { source: { path: plan.source }, target: { path: plan.target }, versions: 3, points: 2, notes: 1 };
+  await api.previewLibrary(plan.target);
+  await api.selectLibrary(selection);
+  assert.deepEqual(calls.slice(-2), [['preview_library', { chosen: plan.target }], ['select_library', { plan: selection }]]);
+
   const { StorageStartup } = await server.ssrLoadModule('/src/components/StorageStartup.tsx');
   const { syncLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts');
   const render = (props) => renderToStaticMarkup(createElement(StorageStartup, props));
@@ -47,5 +53,12 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     const fatal = render({ failure: 'missing db' });
     assert.match(fatal, language === 'zh-CN' ? /监控尚未启动/ : /Monitoring has not started/);
     assert.match(fatal, /missing db/);
+    assert.match(fatal, language === 'zh-CN' ? /选择已有数据库/ : /Select existing database/);
+    const selected = render({ notice: { ...plan, selection: true, error: null } });
+    assert.match(selected, language === 'zh-CN' ? /监控已全部暂停/ : /All watches are paused/);
+    assert.ok(selected.includes('历史 {0} &amp; data'));
+    const failed = render({ notice: { ...plan, selection: true, error: 'busy' } });
+    assert.match(failed, language === 'zh-CN' ? /仍使用原库/ : /original library is active/);
+    assert.match(failed, /busy/);
   }
 });

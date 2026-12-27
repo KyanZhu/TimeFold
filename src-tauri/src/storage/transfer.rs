@@ -67,7 +67,7 @@ pub(super) fn estimate(base: &Path, conn: &Connection) -> Result<u64> {
         .fold(pages as u64, |total, len| total.saturating_add(*len)))
 }
 
-fn digest(mut stream: impl Read) -> Result<Vec<u8>> {
+pub(super) fn digest(mut stream: impl Read) -> Result<Vec<u8>> {
     let mut hash = Sha256::new();
     std::io::copy(&mut stream, &mut hash)?;
     Ok(hash.finalize().to_vec())
@@ -126,7 +126,11 @@ fn copy(base: &Path, target: &Path, files: &Inventory) -> Result<()> {
     Ok(())
 }
 
-fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
+pub(super) fn verify_existing(conn: &Connection, dir: &Path) -> Result<()> {
+    check_references(conn, dir, true)
+}
+
+fn check_references(conn: &Connection, dir: &Path, verify_bytes: bool) -> Result<()> {
     // A pin belongs to each distinct object in a point, independently of
     // file history. Reject undercounts before activating the destination.
     if conn
@@ -142,11 +146,27 @@ fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
     }
     check_objects(conn, |path| {
         let path = dir.join(path);
+        paths::check_components(&path)?;
         if !path.try_exists()? {
             return Ok(false);
         }
         if !paths::plain(&path)?.is_file() {
             return fail(CHANGED);
+        }
+        if verify_bytes {
+            let hash = path
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .unwrap_or_default();
+            let input = fs::File::open(&path)?;
+            let bytes = if path.extension().is_some_and(|ext| ext == "zst") {
+                digest(zstd::Decoder::new(input)?)?
+            } else {
+                digest(input)?
+            };
+            if hex::encode(bytes) != hash {
+                return fail(format!("CAS hash mismatch / 内容哈希不匹配 {hash}"));
+            }
         }
         Ok(true)
     })?;
@@ -180,7 +200,7 @@ fn check_objects(conn: &Connection, present: impl Fn(&Path) -> Result<bool>) -> 
 
 // The SQLite backup API preserves b-tree layout, even for WITHOUT ROWID
 // tables. Compare typed rows in physical table order, including future tables.
-fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
+pub(super) fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" || conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return fail(format!(
@@ -233,6 +253,19 @@ fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
     Ok(hash.finalize().to_vec())
 }
 
+pub(super) fn finish_copy(active: &Library) -> Result<()> {
+    let path = active.path.join(COPYING);
+    paths::check_components(&path)?;
+    if path.try_exists()? {
+        if !paths::plain(&path)?.is_file() || fs::read_to_string(&path)? != active.id {
+            return fail(CHANGED);
+        }
+        fs::remove_file(path)?;
+        paths::sync_dir(&active.path)?;
+    }
+    Ok(())
+}
+
 pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     let base = &source.path;
     let target = &plan.target;
@@ -273,8 +306,12 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     if database_hash(&reader)? != database_hash(&dest)? {
         return fail("SQLite copies differ / 数据库副本不一致");
     }
-    check_references(&dest, target)?;
+    check_references(&dest, target, false)?;
     dest.execute_batch("PRAGMA synchronous=FULL;")?;
+    // A standalone copy must not look selectable before the controller
+    // publishes it, even if a reinstall later loses the old journal.
+    write_new(&target.join(COPYING), plan.id.as_bytes())?;
+    paths::sync_dir(target)?;
     tag(&dest, target, &plan.id)?;
     let busy: i64 = dest.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
     if busy != 0 {
@@ -289,7 +326,11 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     paths::sync_dir(target.parent().unwrap())?;
     source.check()?;
     paths::check_components(target)?;
-    if target.join(LOG).try_exists()? || inventory(target)? != files {
+    let mut final_inventory = inventory(target)?;
+    if final_inventory.remove(Path::new(COPYING)) != Some(Some(plan.id.len() as u64))
+        || target.join(LOG).try_exists()?
+        || final_inventory != files
+    {
         return fail(CHANGED);
     }
     if (!plan.default || empty.is_some())

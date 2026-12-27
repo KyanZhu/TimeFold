@@ -155,12 +155,34 @@ fn migration_handoff() {
                 Some("saved")
             );
             drop(db);
+            assert_eq!(
+                fs::read_to_string(root.join("expected")).unwrap(),
+                std::process::id().to_string()
+            );
+            let (mut storage, db, note) = Storage::start(&base).unwrap();
+            assert!(note.is_none());
+            let back = storage.preview_selection(&base, Some(&db)).unwrap();
+            storage.queue_selection(back, Some(&db)).unwrap();
+            let mut child = restart::spawn(&mut worker(&root, "reselect")).unwrap();
+            fs::write(root.join("expected-select"), child.id().to_string()).unwrap();
+            wait_until(|| root.join("selecting").exists());
+            assert!(child.try_wait().unwrap().is_none());
+            return;
+        }
+        if role == "reselect" {
+            fs::write(root.join("selecting"), b"ready").unwrap();
+            restart::wait_for_exit().unwrap();
+            let (storage, db, notice) = Storage::start(&base).unwrap();
+            assert_eq!(notice.unwrap().error, None);
+            assert_eq!(storage.record.active.path, base);
+            assert!(target.join("db.sqlite").exists());
+            drop(db);
             assert!(Storage::start(&base).unwrap().2.is_none());
-            write_new(
-                &root.join("done"),
-                std::process::id().to_string().as_bytes(),
-            )
-            .unwrap();
+            assert_eq!(
+                fs::read_to_string(root.join("expected-select")).unwrap(),
+                std::process::id().to_string()
+            );
+            write_new(&root.join("done"), b"reselected").unwrap();
             return;
         }
         let _guard = fs::OpenOptions::new()
@@ -193,6 +215,5 @@ fn migration_handoff() {
     let tmp = tempfile::tempdir().unwrap();
     let root = ignore::strip_verbatim(tmp.path().canonicalize().unwrap());
     assert!(worker(&root, "original").status().unwrap().success());
-    let expected = fs::read(root.join("expected")).unwrap();
-    wait_until(|| fs::read(root.join("done")).ok().as_ref() == Some(&expected));
+    wait_until(|| fs::read(root.join("done")).ok().as_deref() == Some(b"reselected"));
 }

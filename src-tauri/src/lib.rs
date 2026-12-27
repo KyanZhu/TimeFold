@@ -178,6 +178,8 @@ pub fn run() {
             storage::open_storage_location,
             storage::preview_storage,
             storage::migrate_storage,
+            storage::preview_library,
+            storage::select_library,
             storage::storage_quit,
             commands::dev::run_qa_suite,
             commands::folders::get_platform,

@@ -5,11 +5,13 @@ import { tr } from '@/lib/i18n';
 import { pickFolder, storageLocation, previewStorage, migrateStorage, type StoragePlan } from '@/lib/tauri';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
+import { SelectLibrary } from './SelectLibrary';
 import { Group } from './Group';
 import { capacity } from '@/lib/storageCapacity';
 
 export function StorageLocation({ dirty }: { dirty: boolean }) {
   const { data, error } = useQuery({ queryKey: ['storage-location'], queryFn: storageLocation });
+  const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<StoragePlan>();
   const [failure, setFailure] = useState('');
@@ -37,24 +39,26 @@ export function StorageLocation({ dirty }: { dirty: boolean }) {
     }
   }
   return (
-    <Group title={tr('storageLocation')} description={tr('storageHint')}>
+    <Group title={tr('storageLocation')} description={data && !data.default ? tr('storageHint') : undefined}>
       <div className="p-4 space-y-3">
         {data && <>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <HardDrive size={15} />{data.default ? tr('defaultLocation') : tr('customLocation')}
           </div>
           <p className="text-sm break-all select-text font-mono">{data.path}</p>
-          <div className="space-y-1">
-            <h4 className="text-sm font-medium">{tr('migrationTitle')}</h4>
+          <div className="pt-3 border-t border-[hsl(var(--line))] space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void preview(false)} disabled={dirty || busy || selecting || !!error}>
+                <FolderOpen size={14} />{tr('migrationTitle')}
+              </Button>
+              {!data.default && <Button size="sm" variant="ghost" onClick={() => void preview(true)} disabled={dirty || busy || selecting || !!error}>
+                {tr('returnToDefault')}
+              </Button>}
+            </div>
             <p className="text-xs leading-relaxed text-muted-foreground">{tr('migrationDetail')}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void preview(false)} disabled={dirty || busy || !!error}>
-              <FolderOpen size={14} />{tr('chooseLocation')}
-            </Button>
-            {!data.default && <Button size="sm" variant="ghost" onClick={() => void preview(true)} disabled={dirty || busy || !!error}>
-              {tr('returnToDefault')}
-            </Button>}
+          <div className="pt-3 border-t border-[hsl(var(--line))]">
+            <SelectLibrary disabled={dirty || busy || !!error} onBusy={setSelecting} />
           </div>
         </>}
         {dirty && <p className="text-xs">{tr('saveBeforeMigration')}</p>}

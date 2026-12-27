@@ -5,13 +5,23 @@ use tauri::{AppHandle, Manager, State};
 
 #[derive(Serialize, Clone)]
 pub struct Notice {
+    selection: bool,
     source: PathBuf,
     target: PathBuf,
     pub(super) error: Option<String>,
 }
 impl Notice {
+    pub(super) fn selection(plan: &Selection) -> Self {
+        Self {
+            selection: true,
+            source: plan.source.path.clone(),
+            target: plan.target.path.clone(),
+            error: None,
+        }
+    }
     pub(super) fn new(plan: Plan, error: Option<String>) -> Self {
         Self {
+            selection: false,
             source: plan.source,
             target: plan.target,
             error,
@@ -122,9 +132,66 @@ pub async fn migrate_storage(app: AppHandle, plan: Plan) -> Response<()> {
     })
     .await
     .map_err(|e| e.to_string())??;
+    restart_app(app);
+    Ok(())
+}
+
+fn selection_storage<T>(
+    app: &AppHandle,
+    action: impl FnOnce(&mut Storage, Option<&Connection>) -> Result<T>,
+) -> Response<T> {
+    if let Some(state) = app.try_state::<AppState>() {
+        let storage = app.state::<Mutex<Storage>>();
+        let mut storage = storage.lock().map_err(|_| CHANGED)?;
+        let conn = state.db.lock().map_err(|_| CHANGED)?;
+        return action(&mut storage, Some(&conn)).map_err(String::from);
+    }
+    if !matches!(app.state::<Startup>().0.get(), Some(Err(_))) {
+        return Err(CHANGED.to_owned());
+    }
+    let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
+        .ok_or(CHANGED)?;
+    let legacy = dirs.data_local_dir();
+    #[cfg(windows)]
+    let (control, preferred) = Storage::locations(
+        legacy,
+        directories::BaseDirs::new()
+            .ok_or(CHANGED)?
+            .data_local_dir(),
+    )?;
+    #[cfg(not(windows))]
+    let (control, preferred) = (legacy.to_owned(), legacy.to_owned());
+    let mut storage = Storage::recovery(&control, &preferred)?;
+    action(&mut storage, None).map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn preview_library(app: AppHandle, chosen: PathBuf) -> Response<Selection> {
+    tauri::async_runtime::spawn_blocking(move || {
+        selection_storage(&app, |s, c| s.preview_selection(&chosen, c))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn select_library(app: AppHandle, plan: Selection) -> Response<()> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        selection_storage(&handle, |s, c| s.queue_selection(plan, c))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    restart_app(app);
+    Ok(())
+}
+
+fn restart_app(app: AppHandle) {
     // Queue is durable. Only startup may consume it, even after a crash.
-    if let Ok(mut supervisor) = app.state::<AppState>().supervisor.lock() {
-        supervisor.stop_all();
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut supervisor) = state.supervisor.lock() {
+            supervisor.stop_all();
+        }
     }
     #[cfg(windows)]
     {
@@ -137,7 +204,6 @@ pub async fn migrate_storage(app: AppHandle, plan: Plan) -> Response<()> {
     }
     #[cfg(not(windows))]
     app.request_restart();
-    Ok(())
 }
 
 pub fn launch(app: AppHandle) {
@@ -168,7 +234,7 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
     #[cfg(not(windows))]
     let (storage, conn, notice) =
         Storage::start(default).map_err(|e| format!("{} — {e}", default.display()))?;
-    let library = start_monitoring(app, storage, conn)?;
+    let library = start_monitoring(app, storage, conn, notice.as_ref())?;
     let app = app.clone();
     std::thread::spawn(move || {
         use tauri_plugin_dialog::DialogExt;
@@ -195,6 +261,7 @@ fn start_monitoring<R: tauri::Runtime>(
     app: &AppHandle<R>,
     storage: Storage,
     conn: Connection,
+    notice: Option<&Notice>,
 ) -> Response<Library> {
     ignore::protect_path(&receipts(&storage.default));
     for lib in &storage.history {
@@ -216,8 +283,10 @@ fn start_monitoring<R: tauri::Runtime>(
             ignore::check_watch(path)?;
         }
     }
-    for folder in &folders {
-        supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));
+    if !storage.record.preserve_history && !notice.is_some_and(|n| n.selection) {
+        for folder in &folders {
+            supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));
+        }
     }
     let db = Arc::new(Mutex::new(conn));
     app.manage(Mutex::new(storage));

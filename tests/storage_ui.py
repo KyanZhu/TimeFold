@@ -1,0 +1,99 @@
+"""Run against dist/ with Python Playwright, synthetic Tauri IPC and no profile."""
+from os import getenv
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+from folder_timeline_ui import MOCK, serve
+
+STORAGE = r"""
+window.mode = location.search.slice(1);
+const invoke = window.__TAURI_INTERNALS__.invoke;
+const source = {path:'D:\\Fixture\\Current', id:'current', default:false};
+const target = {path:'E:\\TimeFold\\历史 2026', id:'archive', default:false};
+window.pick = window.libraryRoot = target.path;
+window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
+  const value = await invoke(cmd,args);
+  switch(cmd) {
+    case 'storage_location': return source;
+    case 'plugin:dialog|open': return window.pick;
+    case 'preview_library':
+      if (args.chosen !== target.path) throw 'Missing db.sqlite';
+      return {source, target, versions:3, points:3, notes:7, folders:2, watching:1,
+        latest:1798372800000, recovery:window.mode==='offline', digest:'approved', identity:['original']};
+    case 'storage_ready':
+      if (window.mode === 'offline') throw source.path + ' (offline)';
+      if (window.mode === 'success') return {source:source.path,target:target.path,selection:true,error:null};
+      return null;
+    default: return value;
+  }
+};
+"""
+
+
+def screenshot(page, name):
+    if getenv("ZFTM_UI_EVIDENCE"):
+        page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"{name}.png")
+
+
+def verify(browser, zh):
+    lang = "zh" if zh else "en"
+    page = browser.new_page(viewport={"width": 900, "height": 600}, reduced_motion="reduce")
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.route("**/*", serve)
+    page.add_init_script(MOCK + STORAGE + ("window.lang='zh-CN';" if zh else ""))
+    page.goto("https://fixture.invalid/settings")
+    page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
+    pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
+    expect(pick).to_be_in_viewport()
+    expect(page.get_by_role("button", name="迁移数据库" if zh else "Migrate database")).to_be_in_viewport()
+    screenshot(page, f"settings-{lang}")
+    page.evaluate("window.pick=null")
+    pick.click()
+    expect(pick).to_be_enabled()
+    assert not page.evaluate("calls.some(c=>c.cmd==='preview_library')")
+    page.evaluate("window.pick='wrong'")
+    pick.click()
+    expect(page.get_by_role("alert")).to_contain_text("Missing db.sqlite")
+    page.evaluate("window.pick=window.libraryRoot")
+    pick.click()
+    dialog = page.get_by_role("alertdialog")
+    expect(dialog).to_contain_text("历史 2026")
+    expect(dialog).to_contain_text("7 条备注" if zh else "7 notes")
+    cancel = dialog.get_by_role("button", name="取消" if zh else "Cancel")
+    confirm = dialog.get_by_role("button", name="确认切换并重启" if zh else "Switch and restart")
+    expect(cancel).to_be_focused()
+    expect(confirm).to_be_in_viewport()
+    screenshot(page, f"confirm-{lang}")
+    cancel.click()
+    expect(dialog).to_have_count(0)
+    assert not page.evaluate("calls.some(c=>['select_library','migrate_storage'].includes(c.cmd))")
+    pick.click()
+    confirm.click()
+    assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.digest)") == ["approved"]
+    assert not page.evaluate("calls.some(c=>c.cmd==='migrate_storage')")
+    page.set_viewport_size({"width": 650, "height": 480})
+    for mode in ["success", "offline"]:
+        page.goto("https://fixture.invalid/settings?" + mode)
+        if mode == "success":
+            expect(page.get_by_role("status")).to_contain_text("历史 2026")
+            screenshot(page, f"result-{lang}")
+        else:
+            expect(pick).to_be_visible()
+            screenshot(page, f"offline-{lang}")
+            pick.click()
+            expect(confirm).to_be_in_viewport()
+            expect(dialog).to_contain_text("离线" if zh else "offline")
+    assert not errors, errors
+    page.close()
+    print("PASS", lang, "storage, cancel, invalid, confirm, active path, recovery")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            for zh in [False, True]:
+                verify(browser, zh)
+        finally:
+            browser.close()
