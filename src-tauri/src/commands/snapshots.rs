@@ -42,7 +42,8 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<Snapshot, String> {
-    let (folder_id, abs_path, rel_path, config) = {
+    let (folder_id, abs_path, rel_path, config, stop) = {
+        let mut supervisor = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?;
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
         let file = repo::get_file_by_id(&conn, file_id)
             .map_err(|e| e.to_string())?
@@ -50,11 +51,10 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
         if expected_path.as_deref().is_some_and(|expected| expected != file.rel_path) {
             return Err("Folder changed during operation".into());
         }
-        let folder = repo::get_folder(&conn, file.folder_id)?
-            .filter(|f| f.active && f.deleted_at.is_none())
-            .ok_or_else(|| format!("Folder {} not found", file.folder_id))?;
+        let folder = super::folders::monitored_folder(&conn, file.folder_id)?;
+        let stop = supervisor.manual_token(folder.id);
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
-        (file.folder_id, abs, file.rel_path.clone(), folder.config)
+        (file.folder_id, abs, file.rel_path, folder.config, stop)
     };
 
     let db = state.db_arc();
@@ -63,7 +63,7 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
     tokio::task::spawn_blocking(move || {
         supervisor::snapshot_file_inner(
             folder_id, &abs_path, &rel_path, &config, &db, &cas, &app,
-            false, "manual", false, Some((file_id, note.as_deref())), &std::sync::atomic::AtomicBool::new(false),
+            false, "manual", false, Some((file_id, note.as_deref())), &stop,
         )
         .map_err(|e| e.to_string())
     })

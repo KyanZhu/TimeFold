@@ -35,7 +35,18 @@ pub async fn capture_folder(
     note: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Option<i64>, String> {
+    let stop = {
+        let mut supervisor = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?;
+        let db = state.db.lock().map_err(|_| "db lock poisoned")?;
+        super::folders::monitored_folder(&db, folder_id)?;
+        supervisor.manual_token(folder_id)
+    };
     run(state, move |db, cas| {
+        // run holds DB through capture and retention, just like remove_folder
+        // holds it while invalidating this exact registration.
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(AppError::Other("Folder changed during operation".into()));
+        }
         folder::capture_manual(db, cas, folder_id, note.as_deref())
     })
     .await

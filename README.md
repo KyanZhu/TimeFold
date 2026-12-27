@@ -277,6 +277,10 @@ TimeFold tracks binary files (images, compiled outputs, archives) with smart lim
 - **Resume** — the watcher picks up exactly where it left off
 - **Stop watching a folder** — right-click it in the sidebar or overview and check the watched path and backup location. Monitoring stops across restarts. Original files stay in place. Open **Unmonitored history** in the sidebar to browse notes, restore files or export a folder snapshot. Add the same path again to resume with the existing history and the newly selected rules. Freeing space requires separate manual cleanup. Never delete files directly from the shared backup library.
 
+**Downgrade warning.** Older versions can start watching stopped folders again when opening an upgraded library. Keep the upgraded library closed in older versions. For rollback, use an independent pre-upgrade copy of the complete library and its control records.
+
+**降级提示。** 旧版打开升级后的备份库时，可能会重新监控已取消的文件夹。请勿用旧版直接打开升级后的库。如需回退，请使用升级前完整备份库及控制记录的独立副本。
+
 ---
 
 ### Storage Stats & Health

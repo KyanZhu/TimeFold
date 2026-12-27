@@ -94,9 +94,20 @@ pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(&b) || b.starts_with(&a)
 }
 
-pub(super) fn check_watches(conn: &Connection, target: &Path) -> Result<()> {
-    let mut stmt = conn.prepare("SELECT path FROM folders WHERE deleted_at IS NULL")?;
-    for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+pub(super) enum LibraryUse {
+    NewDestination,
+    Reopen,
+}
+
+pub(super) fn check_watches(conn: &Connection, target: &Path, usage: LibraryUse) -> Result<()> {
+    // Older versions allowed moving a library into a soft-deleted tree. An
+    // archive cannot watch that tree, but it must not prevent reopening the
+    // library. Keep the stricter rule for new moves and include paused watches.
+    let include_archives = matches!(usage, LibraryUse::NewDestination);
+    let mut stmt = conn.prepare(
+        "SELECT path FROM folders WHERE deleted_at IS NULL AND (active != 0 OR ?1)",
+    )?;
+    for row in stmt.query_map([include_archives], |r| r.get::<_, String>(0))? {
         check_watch_path(Path::new(&row?), target)?;
     }
     Ok(())

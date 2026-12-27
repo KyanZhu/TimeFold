@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as api from '@/lib/tauri';
 import type { Folder, FolderConfig } from '@/lib/types';
 
@@ -12,13 +12,23 @@ export function useFolders(includeInactive = false) {
   });
 }
 
+// An interrupted scan emits no final event. Invalidation can reuse a pending
+// first read, so discard that response before fetching the committed history.
+function refreshFolderHistory(qc: QueryClient, id: number) {
+  for (const key of ['files', 'folder-timeline']) {
+    const filter = { queryKey: [key, id], exact: true };
+    void qc.cancelQueries(filter);
+    void qc.invalidateQueries(filter);
+  }
+}
+
 export function useAddFolder() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ path, config }: { path: string; config?: FolderConfig }) =>
       api.addFolder(path, config),
     onSuccess: ({ id }) => {
-      void qc.invalidateQueries({ queryKey: ['files', id] });
+      refreshFolderHistory(qc, id);
       return qc.invalidateQueries({ queryKey: ['folders'] });
     },
   });
@@ -31,7 +41,7 @@ export function useRemoveFolder() {
     onSuccess: (_, id) => {
       qc.setQueryData<Folder[]>(['folders'], folders =>
         folders?.map(folder => folder.id === id ? { ...folder, active: false, paused: false } : folder));
-      void qc.invalidateQueries({ queryKey: ['files', id] });
+      refreshFolderHistory(qc, id);
       return qc.invalidateQueries({ queryKey: ['folders'] });
     },
   });

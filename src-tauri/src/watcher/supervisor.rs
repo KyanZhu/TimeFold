@@ -32,6 +32,13 @@ impl Supervisor {
         Self { stop_flags: HashMap::new() }
     }
 
+    // Manual requests join this registration before entering the blocking queue.
+    // Paused folders may have no worker, but still need a cancellable generation.
+    // The caller holds supervisor then DB and has verified the folder is active.
+    pub(crate) fn manual_token(&mut self, folder_id: i64) -> Arc<AtomicBool> {
+        Arc::clone(self.stop_flags.entry(folder_id).or_default())
+    }
+
     pub fn start_folder<R: Runtime>(
         &mut self,
         folder_id: i64,
@@ -554,7 +561,10 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
         snap.note = Some(note.to_owned());
     }
     if folder.active {
-        retention::enforce(&tx, cas, file.id, &config.retention)?;
+        // Restore safety copies are explicitly allowed while archived. If the
+        // folder was re-added in the meantime, never prune with a stale policy.
+        let rule = if source == "pre-rewind" { &folder.config.retention } else { &config.retention };
+        retention::enforce(&tx, cas, file.id, rule)?;
     }
     if manual_request.is_some() && repo::get_snapshot(&tx, snap.id)?.is_none() {
         return Err(AppError::Other("No snapshot created".into()));

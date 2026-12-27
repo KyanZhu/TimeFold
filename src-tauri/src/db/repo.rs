@@ -354,11 +354,12 @@ pub fn list_files(conn: &Connection, folder_id: i64, include_deleted: bool) -> R
 }
 
 pub fn list_files_paged(conn: &Connection, folder_id: i64, limit: u32, offset: u32) -> Result<(Vec<FileEntry>, u32), AppError> {
+    let archived = get_folder(conn, folder_id)?.is_some_and(|f| !f.active);
     let total: u32 = conn.query_row(
-        "SELECT COUNT(*) FROM files WHERE folder_id = ?1 AND deleted_at IS NULL",
-        params![folder_id],
-        |r| r.get::<_, i64>(0),
-    ).map(|n| n as u32).unwrap_or(0);
+        "SELECT COUNT(*) FROM files WHERE folder_id = ?1 AND (?2 OR deleted_at IS NULL)",
+        params![folder_id, archived],
+        |r| r.get(0),
+    )?;
 
     let mut stmt = conn.prepare(
         "SELECT f.id, f.folder_id, f.rel_path, f.is_binary, f.current_hash, f.last_modified,
@@ -366,11 +367,11 @@ pub fn list_files_paged(conn: &Connection, folder_id: i64, limit: u32, offset: u
                 COUNT(s.id) as snapshot_count,
                 MAX(s.created_at) as last_snapshot_at
          FROM files f LEFT JOIN snapshots s ON s.file_id = f.id
-         WHERE f.folder_id = ?1 AND f.deleted_at IS NULL
+         WHERE f.folder_id = ?1 AND (?4 OR f.deleted_at IS NULL)
          GROUP BY f.id ORDER BY f.rel_path
          LIMIT ?2 OFFSET ?3"
     )?;
-    let rows = stmt.query_map(params![folder_id, limit, offset], map_file_with_stats)?;
+    let rows = stmt.query_map(params![folder_id, limit, offset, archived], map_file_with_stats)?;
     let items: Vec<FileEntry> = rows.map(|r| r.map_err(AppError::Database)).collect::<Result<_, _>>()?;
     Ok((items, total))
 }

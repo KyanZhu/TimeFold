@@ -151,7 +151,7 @@ pub(crate) fn run_bulk_recover(
         (PathBuf::from(&folder.path), folder.config)
     };
 
-    if args.mode == RecoverMode::Export {
+    let output_root = if args.mode == RecoverMode::Export {
         let dest = args.destination.as_deref()
             .ok_or_else(|| AppError::Other("destination required for export mode".into()))?;
         let dest_path = Path::new(dest);
@@ -159,6 +159,7 @@ pub(crate) fn run_bulk_recover(
             return Err(AppError::Other(format!("destination does not exist: {dest}")));
         }
         check_writable(dest_path, "destination")?;
+        dest_path
     } else {
 
         if !folder_path.exists() {
@@ -167,7 +168,8 @@ pub(crate) fn run_bulk_recover(
             )));
         }
         check_writable(&folder_path, "watched folder")?;
-    }
+        folder_path.as_path()
+    };
 
     let files = {
         let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
@@ -177,18 +179,19 @@ pub(crate) fn run_bulk_recover(
 
     let selected: std::collections::HashSet<&str> = args.selected_paths.iter().map(|s| s.as_str()).collect();
     let patterns = args.ignore_patterns.unwrap_or_default();
-    let ignore = IgnoreMatcher::new(&folder_path, &patterns);
+    // An archived relative path can now coincide with live storage. Exports
+    // read verified CAS bytes only. Apply protection to the actual output.
+    let ignore = IgnoreMatcher::new(output_root, &patterns);
 
     let work: Vec<&repo::FileEntry> = files.iter()
         .filter(|f| selected.contains(f.rel_path.as_str()))
-        .filter(|f| !ignore.is_ignored(&folder_path.join(&f.rel_path), false))
+        .filter(|f| !ignore.is_ignored(&output_root.join(&f.rel_path), false))
         .collect();
 
 
     if args.mode == RecoverMode::Export && args.conflict_policy.is_none() {
-        let dest = args.destination.as_deref().unwrap_or("");
         let conflicts: Vec<String> = work.iter()
-            .filter(|f| Path::new(dest).join(&f.rel_path).exists())
+            .filter(|f| output_root.join(&f.rel_path).exists())
             .map(|f| f.rel_path.clone())
             .collect();
         if !conflicts.is_empty() {
@@ -276,8 +279,7 @@ pub(crate) fn run_bulk_recover(
 
         let target = match args.mode {
             RecoverMode::Export => {
-                let dest = args.destination.as_deref().unwrap_or("");
-                let t = Path::new(dest).join(&file.rel_path);
+                let t = output_root.join(&file.rel_path);
 
                 if args.conflict_policy == Some(ConflictPolicy::Skip) && t.exists() {
                     skipped += 1;

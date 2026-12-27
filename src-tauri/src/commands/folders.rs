@@ -116,7 +116,7 @@ pub async fn add_folder<R: tauri::Runtime>(
     Ok(folder)
 }
 
-fn monitored_folder(conn: &rusqlite::Connection, id: i64) -> Result<Folder, String> {
+pub(super) fn monitored_folder(conn: &rusqlite::Connection, id: i64) -> Result<Folder, String> {
     repo::get_folder(conn, id)?
         .filter(|f| f.active && f.deleted_at.is_none())
         .ok_or_else(|| format!("Folder {id} not found"))
@@ -138,6 +138,8 @@ pub async fn update_folder_config<R: tauri::Runtime>(
         let mut folder = monitored_folder(&conn, id)?;
         ignore::check_watch(Path::new(&folder.path))?;
         repo::update_folder_config(&conn, id, &config)?;
+        // Invalidate queued manual work even when paused (no restart below).
+        sup.stop_folder(id);
         folder.config = config.clone();
         folder
     };
@@ -197,12 +199,11 @@ pub async fn toggle_folder_pause<R: tauri::Runtime>(
             ignore::check_watch(Path::new(&folder.path))?;
         }
         repo::toggle_folder_pause(&conn, id, paused)?;
+        sup.stop_folder(id);
         folder.paused = paused;
         folder
     };
-    if paused {
-        sup.stop_folder(id);
-    } else {
+    if !paused {
         sup.start_folder(
             id,
             PathBuf::from(&folder.path),

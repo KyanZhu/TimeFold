@@ -67,10 +67,16 @@ fn plan(db: &Connection, cas: &CasStore, req: &Request) -> Result<Plan, AppError
     let root = Path::new(&f.path);
     let dest = safe_target(db, req, root)?;
     let (point, target) = read_point(db, cas, f.id, req.point_id, &mut HashMap::new())?;
-    let current = match scan(root, Some((db, &f, false))) {
-        Ok(tree) => Some(tree),
-        Err(_) if req.destination.is_some() => None,
-        Err(e) => return Err(e),
+    // A legacy archive can enclose the active library or now point inside it.
+    // Export only the verified manifest in that case, without walking the root.
+    let current = if req.destination.is_some() && ignore::check_watch(root).is_err() {
+        None
+    } else {
+        match scan(root, Some((db, &f, false))) {
+            Ok(tree) => Some(tree),
+            Err(_) if req.destination.is_some() => None,
+            Err(e) => return Err(e),
+        }
     };
     if req.destination.is_none() {
         let tree = current.as_ref().unwrap();

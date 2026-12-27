@@ -44,7 +44,13 @@ pub fn preview_diff(
             .ok_or_else(|| "Folder not found".to_string())?;
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
 
-        std::fs::read(&abs).unwrap_or_default()
+        // A saved path can now be part of a library. Never read its live
+        // contents into a preview, but keep the historical bytes accessible.
+        if util_fs::check_restore_path(&abs).is_ok() {
+            std::fs::read(&abs).unwrap_or_default()
+        } else {
+            vec![]
+        }
     } else {
         let snapshots = repo::list_snapshots(&conn, snapshot.file_id)
             .map_err(|e| e.to_string())?;

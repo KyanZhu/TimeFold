@@ -121,7 +121,7 @@ impl Storage {
         }
         if let Some(conn) = source {
             self.record.active.check_source()?;
-            paths::check_watches(conn, root)?;
+            paths::check_watches(conn, root, paths::LibraryUse::NewDestination)?;
         } else if !self.offline()? {
             return fail(CHANGED);
         }

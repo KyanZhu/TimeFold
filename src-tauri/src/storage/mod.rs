@@ -216,7 +216,7 @@ impl Plan {
             }
             self.target.clone()
         };
-        paths::check_watches(conn, &self.target)?;
+        paths::check_watches(conn, &self.target, paths::LibraryUse::NewDestination)?;
         let bytes = transfer::estimate(&self.source, conn).map_err(|e| {
             AppError::Other(format!(
                 "Inventory / 读取源库 {}: {e}",
@@ -653,7 +653,7 @@ impl Storage {
             transfer::finish_copy(active)?;
         }
         if active.path != storage.default {
-            paths::check_watches(&conn, &active.path)?;
+            paths::check_watches(&conn, &active.path, paths::LibraryUse::Reopen)?;
         }
         let (conn, notice) = storage.resume(conn)?;
         if notice.is_some() {

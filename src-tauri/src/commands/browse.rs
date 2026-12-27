@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::watcher::ignore::{is_protected, IgnoreMatcher};
+use crate::watcher::ignore::{is_protected, strip_verbatim, IgnoreMatcher};
 
 const SIZE_BUDGET: usize = 40_000;
 
@@ -54,8 +54,15 @@ fn dir_size(path: &Path, budget: &mut usize) -> Option<u64> {
 
 pub fn list_dir(root: &Path, rel: &str, globs: &[String]) -> Result<Vec<DirEntryInfo>, String> {
     let dir = safe_join(root, rel)?;
+    // The picker can be opened before add_folder validates the selection.
+    let real = strip_verbatim(dir.canonicalize().map_err(|e| e.to_string())?);
+    if is_protected(&dir) || is_protected(&real) {
+        return Err("Unsafe folder path".into());
+    }
+    let dir = real;
     let read = fs::read_dir(&dir).map_err(|e| format!("Couldn't read {}: {e}", dir.display()))?;
-    let matcher = IgnoreMatcher::new(root, globs);
+    let canonical_root = strip_verbatim(root.canonicalize().map_err(|e| e.to_string())?);
+    let matcher = IgnoreMatcher::new(&canonical_root, globs);
     let mut budget = SIZE_BUDGET;
     let mut out = Vec::new();
 
@@ -70,7 +77,9 @@ pub fn list_dir(root: &Path, rel: &str, globs: &[String]) -> Result<Vec<DirEntry
         let is_dir = meta.is_dir();
         let protected = is_protected(&path);
         let ignored = protected || matcher.is_ignored(&path, is_dir);
-        let (size, items) = if is_dir {
+        let (size, items) = if protected {
+            (None, None)
+        } else if is_dir {
             let items = fs::read_dir(&path).map(|r| r.count() as u32).ok();
             let size = if ignored { None } else { dir_size(&path, &mut budget) };
             (size, items)

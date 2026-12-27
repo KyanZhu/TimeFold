@@ -341,3 +341,5 @@ async fn stopped_history_survives_restart_cleanup_restore_and_readd() {
         println!("PASS custom={custom}: restart, rollback, cleanup, notes, byte-exact trees, shared history and re-add");
     }
 }
+
+mod archive_safety;
