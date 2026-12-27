@@ -763,6 +763,8 @@
   "historyPickDay": "选择日期",
   "historyCollapsed": "所有日期均已折叠。选择日期或快照即可查看记录。",
   "historyInitial": "首次备份文件夹",
+  "historyScoped": "部分",
+  "historyNoRestore": "不可恢复",
   "historyUnsealed": "本批次仅有已保存的文件版本，没有可用于恢复的已验证文件夹快照。",
   "historyScanFiles": "逐文件版本 · {0}　不可用 · {1}",
   "historyMissing": "备份内容缺失或无法校验，无法显示差异。",

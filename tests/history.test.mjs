@@ -20,10 +20,12 @@ test('local dates are anchors, tied timestamps and IDs never collapse', () => {
   assert.equal(new Set(nodes.map(n => n.key)).size, 302);
   const rail = railModel(nodes, new Set());
   assert.deepEqual([...rail.days].map(([day, node]) => [day, rail.visible.indexOf(node)]),
-    [['2026-12-27', 0], ['2026-12-26', 301]]);
+    [['2026-12-26', 0], ['2026-12-27', 301]]);
+  assert.deepEqual(rail.visible, [...nodes].reverse());
+  assert.deepEqual(rail.marks.map(m => m.offset), [0, 0, 301, 301]);
   const closed = railModel(nodes, new Set(['2026-12-27']));
   assert.deepEqual(closed.visible, [nodes[301]]);
-  assert.deepEqual(closed.rows[0], { day: '2026-12-27', count: 301 });
+  assert.deepEqual(closed.rows[2], { day: '2026-12-27', count: 301 });
   assert.equal(closed.marks.length, 4);
   assert.equal(railModel(nodes, new Set(rail.days.keys())).visible.length, 0);
   assert.equal(nodes[0].key, 'folder-1');

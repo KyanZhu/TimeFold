@@ -17,6 +17,19 @@ interface Props {
   collapsed: Set<string>;
 }
 
+function caption(node: HistoryNode) {
+  return node.scope === 'folder' ? node.record.note?.trim() : node.batch ? null : node.record.path;
+}
+
+function warning(node: HistoryNode) {
+  if (node.scope === 'folder') return node.record.excluded || node.record.oversized ? tr('historyScoped') : null;
+  return node.batch ? tr('historyNoRestore') : !node.record.available ? tr('capacityUnavailable') : null;
+}
+
+function rowHeight(node: HistoryNode) {
+  return 52 + (caption(node) ? 16 : 0) + (node.batch ? 16 : 0) + (warning(node) ? 16 : 0);
+}
+
 export function HistoryRail({ model, index, disabled, select, jump, toggle, collapsed }: Props) {
   const rail = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -27,7 +40,7 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
   }, [rows]);
   const virtual = useVirtualizer({
     count: rows.length, getScrollElement: () => list.current,
-    estimateSize: i => 'node' in rows[i] ? 68 : 34, getItemKey: keyAt, overscan: 6,
+    estimateSize: i => 'node' in rows[i] ? rowHeight(rows[i].node) : 34, getItemKey: keyAt, overscan: 6,
   });
   const cursor = useRef(index);
   const selected = visible[index];
@@ -36,10 +49,11 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
     if (!selected) return;
     const i = rows.findIndex(row => 'node' in row && row.index === index);
     const header = i > 0 && 'day' in rows[i - 1] ? i - 1 : -1;
-    if (header >= 0 && (virtual.getOffsetForIndex(header, 'start')?.[0] ?? 0) < (list.current?.scrollTop ?? 0))
+    if (i === rows.length - 1) virtual.scrollToIndex(i, { align: 'end' });
+    else if (header >= 0 && (virtual.getOffsetForIndex(header, 'start')?.[0] ?? 0) < (list.current?.scrollTop ?? 0))
       virtual.scrollToIndex(header, { align: 'start' });
     else virtual.scrollToIndex(i, { align: 'auto' });
-  }, [virtual, index, rows, selected]);
+  }, [virtual, virtual.scrollRect?.height, index, rows, selected]);
   useEffect(() => {
     const element = rail.current;
     if (!element || disabled) return;
@@ -58,7 +72,7 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
   }, [disabled, visible, select]);
 
   return <aside ref={rail} data-folder-rail aria-label={tr('folderTimeline')}
-    className="w-[30%] min-w-[244px] max-w-[332px] shrink-0 border-l border-[hsl(var(--line))] flex flex-col bg-surface-sunken/50">
+    className="w-[38%] min-w-[308px] max-w-[416px] shrink-0 border-l border-[hsl(var(--line))] flex flex-col bg-surface-sunken/50">
     <div className="p-3 pb-2 space-y-2">
       <div className="flex items-center gap-2 text-sm">
         <CalendarDays size={16} className="text-caution shrink-0" />
@@ -75,7 +89,7 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
           <span className="w-2 h-2 rounded-full border-2 border-current text-caution" />{tr('historyDateMark')}
         </span>
         <span className="flex items-center gap-1">
-          <span className="w-2 h-2 rounded-sm bg-primary" />{tr('historySnapshotMark')}
+          <span className="w-2 h-2 rounded-full bg-primary" />{tr('historySnapshotMark')}
         </span>
         <span>{tr('folderWheel')}</span>
       </div>
@@ -114,11 +128,11 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
             const folder = node.scope === 'folder' || !!node.batch;
             const Icon = folder ? Folders : FileText;
             const tone = folder ? 'bg-primary text-primary-foreground' : 'bg-positive text-white';
-            const name = node.batch ? tr('historyInitial') : node.scope === 'folder'
-              ? tr(node.record.excluded + node.record.oversized ? 'pointScoped' : 'pointWhole') : node.record.path;
+            const name = caption(node);
+            const status = warning(node);
             return <button key={node.key} data-node={node.key} aria-current={active} disabled={disabled}
-              style={style} onClick={() => select(node.key)} title={name}
-              className="absolute inset-x-0 top-0 flex w-full items-center h-[68px] pl-2 gap-1 text-left focus-visible:outline-offset-[-2px]">
+              style={{ ...style, height: item.size }} onClick={() => select(node.key)} title={name || undefined}
+              className="absolute inset-x-0 top-0 flex w-full items-center pl-2 gap-1 text-left focus-visible:outline-offset-[-2px]">
               <span className={`w-[23px] h-[23px] shrink-0 grid place-items-center ${folder ? 'rounded-md' : 'rounded-full'} ${tone} ${active ? 'ring-4 ring-primary/20' : ''}`}>
                 <Icon size={14} />
               </span>
@@ -127,7 +141,9 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
                 <span className={`block truncate text-xs ${node.record.source === 'manual' ? 'text-primary' : 'text-positive'}`}>
                   <SnapshotSource source={node.record.source} />
                 </span>
-                <span className="block truncate text-xs text-muted-foreground">{name}</span>
+                {node.batch && <span className="block text-xs">{tr('historyInitial')}</span>}
+                {status && <span className="block text-xs text-caution">{status}</span>}
+                {name && <span className="block truncate text-xs text-muted-foreground">{name}</span>}
               </span>
             </button>;
           })}

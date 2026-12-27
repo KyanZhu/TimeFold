@@ -1,9 +1,9 @@
 .history-track {
-  width: 62px;
+  width: clamp(136px, 42%, 162px);
 }
 .history-track input {
   position: absolute;
-  inset: 0 20px;
+  inset: 0 auto 0 0;
   width: 22px;
   height: 100%;
   margin: 0;
@@ -37,52 +37,49 @@
 .history-track [data-mark] {
   position: absolute;
   transform: translateY(-50%);
-  height: 24px;
-  width: 20px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-}
-.history-track [data-mark]::before {
-  content: "";
-  position: absolute;
-  height: 1px;
-  width: 10px;
-  background: hsl(var(--foreground) / .16);
-  pointer-events: none;
-}
-.history-track .history-date::before { left: 16px; }
-.history-track .history-point::before { right: 16px; }
-.history-track [data-mark] span {
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 600;
-  min-width: 17px;
-  height: 17px;
-  padding-inline: 1px;
+  left: 22px;
+  right: 0;
+  height: 20px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  padding-inline: 3px;
   border-radius: 5px;
-  background: hsl(var(--primary) / .14);
+  text-align: left;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.history-track .history-date {
+  color: hsl(var(--caution));
+  font-weight: 600;
+}
+.history-track .history-point {
   color: hsl(var(--primary));
 }
-.history-track .history-date { left: 0; }
-.history-track .history-point { right: 0; }
-.history-track .history-date span {
-  border-radius: 50%;
-  color: hsl(var(--caution));
-  background: hsl(var(--caution) / .15);
-}
-.history-track [data-mark] span:empty {
-  min-width: 9px;
+.history-track .history-dot {
+  flex: none;
+  width: 9px;
   height: 9px;
+  border-radius: 50%;
   background: currentColor;
-  border-radius: 2px;
 }
-.history-track .history-date span:empty {
+.history-track .history-date .history-dot {
   border: 2px solid;
   background: hsl(var(--card));
-  border-radius: 50%;
+}
+.history-track .history-count {
+  margin-left: auto;
+  padding-inline: 3px;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: hsl(var(--foreground) / .07);
+}
+.history-track [data-mark][data-active=true] {
+  background: hsl(var(--foreground) / .05);
+  font-weight: 650;
 }
 .history-track [data-mark]:is(:hover, :focus-visible, [aria-expanded=true]) {
-  background: hsl(var(--foreground) / .08);
+  background: hsl(var(--foreground) / .1);
 }

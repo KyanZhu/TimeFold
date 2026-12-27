@@ -43,13 +43,18 @@ export function railModel(nodes: HistoryNode[], collapsed: Set<string>) {
   const days = new Map<string, HistoryNode>();
   const marks: { node: HistoryNode; date: boolean; offset: number }[] = [];
   let header: { day: string; count: number } | undefined;
-  for (const node of nodes) {
+  // Only reverse navigation. historyRows walks the original array toward older records.
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i];
     const hidden = collapsed.has(node.day);
     // Hidden dates retain their marks between the adjacent visible records.
     const offset = visible.length - (hidden ? 0.5 : 0);
     if (!header || header.day !== node.day) {
       header = { day: node.day, count: 0 };
       rows.push(header);
+    }
+    // Both the date picker and the date mark target the last record of the day.
+    if (nodes[i - 1]?.day !== node.day) {
       days.set(node.day, node);
       marks.push({ node, date: true, offset });
     }

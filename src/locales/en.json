@@ -763,6 +763,8 @@
   "historyPickDay": "Select date",
   "historyCollapsed": "All dates are collapsed. Select a date or snapshot to view its history.",
   "historyInitial": "First folder backup",
+  "historyScoped": "Partial",
+  "historyNoRestore": "Cannot restore",
   "historyUnsealed": "Only saved file versions are available. No verified folder snapshot is available for this batch.",
   "historyScanFiles": "Individual versions · {0} · Unavailable · {1}",
   "historyMissing": "Backup data is missing or could not be verified. Diff unavailable.",

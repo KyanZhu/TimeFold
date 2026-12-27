@@ -121,7 +121,8 @@ export function FolderTimeline({ folderId, capturedId, onCaptureHandled }: {
   const [changesOnly, setChangesOnly] = useState(false);
   // Follow a manual capture once, even if a newer watcher event arrived first.
   const target = capturedId != null && !busy && !pending ? `folder-${capturedId}` : undefined;
-  const index = model.visible.length ? Math.max(0, model.visible.findIndex(n => n.key === (target ?? selected))) : -1;
+  const match = model.visible.findIndex(n => n.key === (target ?? selected));
+  const index = match < 0 ? model.visible.length - 1 : match;
   const node = model.visible[index];
   function jump(next: HistoryNode) {
     if (collapsed.has(next.day)) setCollapsed(days => {
@@ -135,8 +136,8 @@ export function FolderTimeline({ folderId, capturedId, onCaptureHandled }: {
     if (collapsed.has(day)) return jump(model.days.get(day)!);
     setCollapsed(new Set(collapsed).add(day));
     if (node?.day === day) {
-      const next = model.visible.find(n => n.day < day) ??
-        model.visible[model.visible.indexOf(model.days.get(day)!) - 1];
+      const start = model.visible.findIndex(n => n.day === day);
+      const next = model.visible[start - 1] ?? model.visible.find(n => n.day !== day);
       setSelected(next?.key);
     }
   }
