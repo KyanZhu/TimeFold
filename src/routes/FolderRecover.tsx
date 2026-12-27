@@ -1,3 +1,5 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr, count, locale } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
@@ -5,7 +7,7 @@ import {
   ArrowLeft, Search, X, FolderDown, RotateCcw, CheckCircle2, XCircle, ChevronDown, Eye, FolderOpen,
   Pin, PinOff, TriangleAlert, Camera, Clock, Undo2, Sparkles, MousePointerClick, Info,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { format } from '@/lib/time';
 import { useQuery } from '@tanstack/react-query';
 import { listen } from '@tauri-apps/api/event';
 import { listFiles, listSnapshots, bulkRecover, pickFolder, formatPath } from '@/lib/tauri';
@@ -42,16 +44,19 @@ function fmtBytes(b: number) {
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 }
-function plural(n: number, word: string) {
-  return `${n.toLocaleString()} ${word}${n !== 1 ? 's' : ''}`;
+
+
+function recoverLabel(mode: 'export' | 'restore', total: number) {
+  if (!total) return tr(mode === 'restore' ? 'replaceFiles' : 'copyFiles');
+  return tr(mode === 'restore' ? 'replace' : 'copy', count('fileCount', total));
 }
 
 const SOURCE: Record<string, { label: string; Icon: typeof Camera | null }> = {
-  change: { label: 'Saved', Icon: null },
-  manual: { label: 'Saved by hand', Icon: Camera },
-  interval: { label: 'Saved on schedule', Icon: Clock },
-  'pre-rewind': { label: 'Kept before a restore', Icon: Undo2 },
-  initial: { label: 'First version', Icon: Sparkles },
+  change: { get label() { return tr('saved'); }, Icon: null },
+  manual: { get label() { return tr('savedByHand'); }, Icon: Camera },
+  interval: { get label() { return tr('savedOnSchedule'); }, Icon: Clock },
+  'pre-rewind': { get label() { return tr('keptBeforeARestore'); }, Icon: Undo2 },
+  initial: { get label() { return tr('firstVersion'); }, Icon: Sparkles },
 };
 
 type SrcFilter = 'all' | 'change' | 'manual' | 'pre-rewind';
@@ -123,7 +128,7 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
           <p className="text-md font-semibold truncate">{name}</p>
           <p className="text-xs text-faint font-mono truncate">{file.relPath}</p>
         </div>
-        <IconButton label="Back to the options" onClick={onClose}><X size={15} /></IconButton>
+        <IconButton label={tr('backToTheOptions')} onClick={onClose}><X size={15} /></IconButton>
       </div>
 
       <div className="px-5 pb-3 shrink-0">
@@ -131,15 +136,15 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
           <div className="flex items-center gap-3 px-3.5 h-11 rounded-lg bg-primary/[0.09] shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)]">
             <Pin size={13} className="text-primary shrink-0" />
             <p className="flex-1 min-w-0 text-sm truncate">
-              Uses the version from <span className="font-medium tabular-nums">{fmt(pinned.createdAt)}</span>
+              {tr('usesTheVersionFrom')} <span className="font-medium tabular-nums">{fmt(pinned.createdAt)}</span>
             </p>
             <button onClick={onUnpin} className="press inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]">
-              <PinOff size={12} />Unpin
+              <PinOff size={12} />{tr('unpin')}
             </button>
           </div>
         ) : (
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Pick a version to pin. This file then recovers to exactly that version, whatever you choose on the right.
+            {tr('pinVersionHint')}
           </p>
         )}
       </div>
@@ -149,12 +154,12 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
           size="sm"
           value={src}
           onChange={setSrc}
-          ariaLabel="Show versions"
+          ariaLabel={tr('showVersions')}
           options={[
-            { value: 'all', label: 'All', count: snaps.length },
-            { value: 'change', label: 'Saved' },
-            { value: 'manual', label: 'By hand' },
-            { value: 'pre-rewind', label: 'Before restores' },
+            { value: 'all', label: tr('all'), count: snaps.length },
+            { value: 'change', label: tr('saved') },
+            { value: 'manual', label: tr('byHand') },
+            { value: 'pre-rewind', label: tr('beforeRestores') },
           ]}
         />
       </div>
@@ -163,7 +168,7 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
         {isLoading ? (
           <div className="grid place-items-center h-24"><Spinner size={16} className="text-faint" /></div>
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-8">No versions of that kind.</p>
+          <p className="text-sm text-muted-foreground text-center py-8">{tr('noVersionsOfThatKind')}</p>
         ) : list.map((snap, idx) => {
           const active = snap.id === pinnedId;
           const isLatest = idx === 0 && src === 'all';
@@ -177,7 +182,7 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
                           ${active ? 'bg-primary/[0.12] shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)]' : 'hover:bg-foreground/[0.045]'}`}
             >
               <span className={`text-sm tabular-nums ${active ? 'font-medium' : 'text-foreground/85'}`}>{fmt(snap.createdAt)}</span>
-              {isLatest && <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">Newest</span>}
+              {isLatest && <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">{tr('newest')}</span>}
               {source.Icon && <source.Icon size={12} className="text-faint" data-tip={source.label} aria-label={source.label} />}
               <span className="flex-1" />
               <span className="text-2xs text-faint tabular-nums">{fmtBytes(snap.sizeBytes)}</span>
@@ -363,20 +368,20 @@ export function FolderRecover() {
 
       setResult(res);
       if (res.abortedReason === 'disk_full') {
-        toast('error', `Recovery stopped because the destination is full. ${res.succeeded} of ${plural(res.total, 'file')} written.`);
+        toast('error', tr('recoveryDiskFull', res.succeeded, count('fileCount', res.total)));
       } else if (res.failed.length === 0) {
-        toast('success', `Recovered ${plural(res.succeeded, 'file')}.`, {
-          action: mode === 'export' && dest ? { label: 'Open folder', onClick: () => void openDest() } : undefined,
+        toast('success', tr('recovered', count('fileCount', res.succeeded)), {
+          action: mode === 'export' && dest ? { label: tr('openFolder'), onClick: () => void openDest() } : undefined,
         });
       } else {
-        toast('info', `Recovered ${res.succeeded} of ${plural(res.total, 'file')}. ${res.failed.length} failed, see the details.`);
+        toast('info', tr('recoveryPartial', res.succeeded, count('fileCount', res.total), res.failed.length));
       }
-    } catch (e) { toast('error', String(e)); }
+    } catch (e) { toast('error', diagnostic(e)); }
     finally { setRunning(false); unlisten(); unlistenRef.current = null; }
   }
 
   async function openDest() {
-    try { await invoke('open_path', { path: dest }); } catch (e) { toast('error', `Couldn't open the folder: ${String(e)}`); }
+    try { await invoke('open_path', { path: dest }); } catch (e) { toast('error', tr('openDestinationError', diagnostic(e))); }
   }
 
   const progressPct = progress && progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 0;
@@ -391,7 +396,7 @@ export function FolderRecover() {
 
   function startRecover() {
     if (selected.size === 0) return;
-    if (mode === 'export' && !dest) { toast('error', 'Pick a folder to copy the files into first.'); return; }
+    if (mode === 'export' && !dest) { toast('error', tr('selectDestination')); return; }
     if (mode === 'restore') { setShowConfirm(true); return; }
     void runRecover(buildArgs());
   }
@@ -403,13 +408,13 @@ export function FolderRecover() {
         className="shrink-0 flex items-center gap-3.5 pl-4 pt-5 pb-4"
         style={{ paddingRight: 'max(1.25rem, var(--controls-space))' }}
       >
-        <IconButton label="Back to the folder" onClick={() => navigate(`/folder/${folderId}`)}>
+        <IconButton label={tr('backToTheFolder')} onClick={() => navigate(`/folder/${folderId}`)}>
           <ArrowLeft size={17} />
         </IconButton>
         <div data-tauri-drag-region className="flex-1 min-w-0">
-          <h1 data-tauri-drag-region className="text-xl font-semibold truncate">Recover files</h1>
+          <h1 data-tauri-drag-region className="text-xl font-semibold truncate">{tr('recoverFiles')}</h1>
           <div className="flex items-center gap-1.5 min-w-0 text-xs text-faint mt-1">
-            <span data-tauri-drag-region className="shrink-0">From <span className="text-muted-foreground">{folder?.displayName ?? ''}</span></span>
+            <span data-tauri-drag-region className="shrink-0">{tr('from')} <span className="text-muted-foreground">{folder?.displayName ?? ''}</span></span>
             <CopyPath path={folder?.path ?? ''} />
           </div>
         </div>
@@ -423,18 +428,18 @@ export function FolderRecover() {
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter files"
-                aria-label="Filter files"
+                placeholder={tr('filterFiles')}
+                aria-label={tr('filterFiles')}
                 className="field !h-8 pl-8 pr-7 text-sm"
               />
               {filter && (
-                <button onClick={() => setFilter('')} aria-label="Clear filter" className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.08]">
+                <button onClick={() => setFilter('')} aria-label={tr('clearFilter')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.08]">
                   <X size={11} />
                 </button>
               )}
             </div>
-            <Button size="sm" variant="ghost" onClick={selectAll} data-tip="Select every file shown (Ctrl A)">All</Button>
-            <Button size="sm" variant="ghost" onClick={clearSel} disabled={selected.size === 0}>None</Button>
+            <Button size="sm" variant="ghost" onClick={selectAll} data-tip={tr('selectTip')}>{tr('selectAll')}</Button>
+            <Button size="sm" variant="ghost" onClick={clearSel} disabled={selected.size === 0}>{tr('none')}</Button>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-4 scroll-fade-y">
             {isLoading ? (
@@ -453,7 +458,7 @@ export function FolderRecover() {
             )}
           </div>
           <p className="shrink-0 px-4 py-2.5 text-2xs text-faint border-t border-[hsl(var(--line))] flex items-center gap-1.5">
-            <MousePointerClick size={11} />Click a file name to pin one of its versions.
+            <MousePointerClick size={11} />{tr('pinHint')}
           </p>
         </div>
 
@@ -470,11 +475,11 @@ export function FolderRecover() {
           ) : (
             <div ref={optionsRef} className="flex-1 min-h-0 overflow-y-auto scroll-fade-y">
               <div className="max-w-[560px] px-6 py-5 space-y-7">
-                <Section title="Where the files go">
+                <Section title={tr('whereTheFilesGo')}>
                   <div className="grid grid-cols-2 gap-2">
                     {([
-                      { k: 'export', Icon: FolderDown, label: 'Copy to a folder', sub: 'Your current files stay untouched' },
-                      { k: 'restore', Icon: RotateCcw, label: 'Replace in place', sub: 'Overwrites the files on disk' },
+                      { k: 'export', Icon: FolderDown, label: tr('copyToAFolder'), sub: tr('yourCurrentFilesStayUntouched') },
+                      { k: 'restore', Icon: RotateCcw, label: tr('replaceInPlace'), sub: tr('overwritesTheFilesOnDisk') },
                     ] as const).map(({ k, Icon, label, sub }) => {
                       const on = mode === k;
                       const danger = k === 'restore';
@@ -500,27 +505,27 @@ export function FolderRecover() {
                   {mode === 'export' && (
                     <div className="mt-3 flex gap-2">
                       <div className="field flex items-center text-sm truncate cursor-default" title={dest}>
-                        {dest ? <span className="font-mono text-xs truncate">{formatPath(dest)}</span> : <span className="text-faint">No folder chosen</span>}
+                        {dest ? <span className="font-mono text-xs truncate">{formatPath(dest)}</span> : <span className="text-faint">{tr('noFolderChosen')}</span>}
                       </div>
                       <Button icon={<FolderOpen size={14} />} onClick={() => void (async () => { const p = await pickFolder(); if (p) setDest(p); })()}>
-                        Choose
+                        {tr('choose')}
                       </Button>
                     </div>
                   )}
                 </Section>
 
                 <Section
-                  title="Which version"
-                  aside={pinnedCount > 0 ? <span className="text-xs text-primary inline-flex items-center gap-1"><Pin size={11} />{plural(pinnedCount, 'file')} pinned</span> : undefined}
+                  title={tr('whichVersion')}
+                  aside={pinnedCount > 0 ? <span className="text-xs text-primary inline-flex items-center gap-1"><Pin size={11} />{count('fileCount', pinnedCount)} {tr('pinnedLabel')}</span> : undefined}
                 >
                   <Segmented<'latest' | 'nthFromLatest' | 'asOf'>
                     value={snapKind}
                     onChange={setSnapKind}
-                    ariaLabel="Which version"
+                    ariaLabel={tr('whichVersion')}
                     options={[
-                      { value: 'latest', label: 'Newest' },
-                      { value: 'nthFromLatest', label: 'Saves back' },
-                      { value: 'asOf', label: 'At a time' },
+                      { value: 'latest', label: tr('newest') },
+                      { value: 'nthFromLatest', label: tr('savesBack') },
+                      { value: 'asOf', label: tr('atATime') },
                     ]}
                   />
 
@@ -528,10 +533,10 @@ export function FolderRecover() {
                     <div className="mt-3">
                       {isOnChange ? (
                         <Notice tone="caution" icon={<TriangleAlert size={13} />}>
-                          The newest version is your most recent save, which may be the broken one. Pick “Saves back” or a time, or pin an earlier version per file.
+                          {tr('newestVersionWarning')}
                         </Notice>
                       ) : (
-                        <Notice>Each file comes back as its most recently kept version.</Notice>
+                        <Notice>{tr('latestHint')}</Notice>
                       )}
                     </div>
                   )}
@@ -547,11 +552,11 @@ export function FolderRecover() {
                             className={`press h-8 px-3 rounded-lg text-xs font-medium tabular-nums transition-colors
                                         ${nthOffset === n ? 'bg-primary text-primary-foreground' : 'bg-foreground/[0.045] text-muted-foreground hover:text-foreground hover:bg-foreground/[0.08]'}`}
                           >
-                            {n} back
+                            {n} {tr('savesBackUnit')}
                           </button>
                         ))}
                         <label className="flex items-center gap-2 ml-auto text-xs text-muted-foreground">
-                          Other
+                          {tr('other')}
                           <input
                             type="number" min={1} max={9999}
                             value={nthOffset}
@@ -561,16 +566,16 @@ export function FolderRecover() {
                         </label>
                       </div>
                       <Notice>
-                        Each file goes back {plural(nthOffset, 'save')} from its own newest version. 1 undoes the last save. Files with fewer saves are skipped.
+                        {tr('rollbackHint', count('saveCount', nthOffset))}
                       </Notice>
                       {nthCoverage && (
                         <div className="space-y-1.5 px-1">
                           <p className="text-xs font-medium">
                             <span className={nthCoverage.covered === nthCoverage.total ? 'text-positive' : 'text-caution'}>{nthCoverage.covered}</span>
-                            <span className="text-muted-foreground"> of {plural(nthCoverage.total, 'file')} can go back that far</span>
+                            <span className="text-muted-foreground"> {tr('coverage', count('fileCount', nthCoverage.total))}</span>
                           </p>
-                          {nthCoverage.tooFew > 0 && <CoverageRow tone="caution">{plural(nthCoverage.tooFew, 'file')} with fewer than {nthOffset + 1} versions will be skipped.</CoverageRow>}
-                          {nthCoverage.noSnaps > 0 && <CoverageRow tone="neg">{plural(nthCoverage.noSnaps, 'file')} with no versions at all.</CoverageRow>}
+                          {nthCoverage.tooFew > 0 && <CoverageRow tone="caution">{tr('tooFew', count('fileCount', nthCoverage.tooFew), nthOffset + 1)}</CoverageRow>}
+                          {nthCoverage.noSnaps > 0 && <CoverageRow tone="neg">{tr('noVersions', count('fileCount', nthCoverage.noSnaps))}</CoverageRow>}
                         </div>
                       )}
                     </div>
@@ -578,40 +583,40 @@ export function FolderRecover() {
 
                   {snapKind === 'asOf' && (
                     <div className="mt-3 space-y-4">
-                      <DateTimePicker value={asOfDate} onChange={setAsOfDate} placeholder="Pick a point in time" />
+                      <DateTimePicker value={asOfDate} onChange={setAsOfDate} placeholder={tr('pickAPointInTime')} />
                       <div>
-                        <p className="text-xs text-muted-foreground mb-2">If there's no version at exactly that time, use the one</p>
+                        <p className="text-xs text-muted-foreground mb-2">{tr('timePreferenceHint')}</p>
                         <Segmented<SnapshotPreference>
                           size="sm"
                           value={snapPreference}
                           onChange={setSnapPreference}
-                          ariaLabel="Direction"
+                          ariaLabel={tr('direction')}
                           options={[
-                            { value: 'before', label: 'Just before' },
-                            { value: 'after', label: 'Just after' },
-                            { value: 'nearest', label: 'Closest' },
+                            { value: 'before', label: tr('justBefore') },
+                            { value: 'after', label: tr('justAfter') },
+                            { value: 'nearest', label: tr('closest') },
                           ]}
                         />
                         <p className="text-xs text-faint mt-2 leading-relaxed">
                           {snapPreference === 'before'
-                            ? 'The safe choice. You always get a version that existed at that moment.'
+                            ? tr('beforeHint')
                             : snapPreference === 'after'
-                              ? 'Useful when you know something happened and want the result of it.'
-                              : 'Whichever is closer in time. This may pick a newer version than you expect.'}
+                              ? tr('afterHint')
+                              : tr('nearestWarning')}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-muted-foreground mb-2">Only if it's within</p>
+                        <p className="text-xs text-muted-foreground mb-2">{tr('onlyIfItSWithin')}</p>
                         <Segmented<Tolerance>
                           size="sm"
                           value={toleranceKey}
                           onChange={(k) => setToleranceMs(TOLERANCE_MS[k])}
-                          ariaLabel="Tolerance"
+                          ariaLabel={tr('tolerance')}
                           options={[
-                            { value: 'none', label: 'Any time' },
-                            { value: '1h', label: '1 hour' },
-                            { value: '6h', label: '6 hours' },
-                            { value: '1d', label: '1 day' },
+                            { value: 'none', label: tr('anyTime') },
+                            { value: '1h', label: tr('duration1Hour') },
+                            { value: '6h', label: tr('duration6Hours') },
+                            { value: '1d', label: tr('duration1Day') },
                           ]}
                         />
                       </div>
@@ -620,32 +625,32 @@ export function FolderRecover() {
                         <div className="space-y-1.5 px-1">
                           <p className="text-xs font-medium">
                             <span className={asOfCoverage.skipped === 0 ? 'text-positive' : 'text-caution'}>
-                              {asOfCoverage.exact ? asOfCoverage.covered : `About ${asOfCoverage.covered}`}
+                              {asOfCoverage.exact ? asOfCoverage.covered : tr('approximateCount', asOfCoverage.covered)}
                             </span>
-                            <span className="text-muted-foreground"> of {plural(asOfCoverage.total, 'file')} have a matching version</span>
+                            <span className="text-muted-foreground"> {tr('matchesTime', count('fileCount', asOfCoverage.total))}</span>
                           </p>
                           {asOfCoverage.exact && snapPreference === 'nearest' && toleranceMs === null && (
-                            <CoverageRow tone="pos">With “Closest” and any time, every file that has at least one version is covered.</CoverageRow>
+                            <CoverageRow tone="pos">{tr('unlimitedToleranceHint')}</CoverageRow>
                           )}
                           {asOfCoverage.uncertain > 0 && !asOfCoverage.exact && (
                             <CoverageRow tone="caution">
-                              {plural(asOfCoverage.uncertain, 'file')} {asOfCoverage.uncertain === 1 ? 'is' : 'are'} unsure{snapPreference === 'before' ? ': older versions exist, but maybe not before that time.' : '.'}
+                              {tr(snapPreference === 'before' ? 'uncertainBefore' : 'uncertain', count('fileCount', asOfCoverage.uncertain))}
                             </CoverageRow>
                           )}
                           {asOfCoverage.skipped > 0 && (
                             <CoverageRow tone="neg">
-                              {plural(asOfCoverage.skipped, 'file')} will be skipped{snapPreference === 'before' ? ', with no version before that time.' : ', with no versions at all.'}
+                              {tr(snapPreference === 'before' ? 'skipBefore' : 'skipEmpty', count('fileCount', asOfCoverage.skipped))}
                             </CoverageRow>
                           )}
                           {(!asOfCoverage.exact || asOfCoverage.skipped > 0) && (
-                            <p className="text-xs text-faint pt-1">Preview shows the exact result for each file.</p>
+                            <p className="text-xs text-faint pt-1">{tr('coveragePreviewHint')}</p>
                           )}
                         </div>
                       )}
 
                       <label className="flex items-center gap-3 cursor-pointer">
-                        <span className="flex-1 text-sm">Include files deleted after this time</span>
-                        <Switch checked={inclDeleted} onChange={setInclDeleted} label="Include files deleted after this time" />
+                        <span className="flex-1 text-sm">{tr('includeFilesDeletedAfterThisTime')}</span>
+                        <Switch checked={inclDeleted} onChange={setInclDeleted} label={tr('includeFilesDeletedAfterThisTime')} />
                       </label>
                     </div>
                   )}
@@ -657,8 +662,8 @@ export function FolderRecover() {
                     aria-expanded={showIgnore}
                     className="flex items-center gap-2 w-full text-sm font-semibold"
                   >
-                    Skip these paths
-                    <span className="text-xs font-normal text-faint">{ignorePatterns.split('\n').filter((l) => l.trim()).length} rules</span>
+                    {tr('skipThesePaths')}
+                    <span className="text-xs font-normal text-faint">{count('ruleCount', ignorePatterns.split('\n').filter((l) => l.trim()).length)}</span>
                     <ChevronDown size={14} className={`ml-auto text-faint transition-transform duration-300 ease-zftm ${showIgnore ? 'rotate-180' : ''}`} />
                   </button>
                   {showIgnore && (
@@ -670,7 +675,7 @@ export function FolderRecover() {
                         spellCheck={false}
                         className="field !h-auto py-2.5 font-mono text-xs leading-relaxed resize-none selectable"
                       />
-                      <p className="text-xs text-faint mt-1.5">One per line, written like a .gitignore file.</p>
+                      <p className="text-xs text-faint mt-1.5">{tr('ignoreSyntaxHint')}</p>
                     </div>
                   )}
                 </section>
@@ -680,7 +685,7 @@ export function FolderRecover() {
                 {running && progress && (
                   <div className="rounded-xl bg-card shadow-card p-4" role="status">
                     <div className="flex items-center justify-between text-xs mb-2.5">
-                      <span className="text-muted-foreground tabular-nums">{progress.processed.toLocaleString()} of {progress.total.toLocaleString()}</span>
+                      <span className="text-muted-foreground tabular-nums">{progress.processed.toLocaleString(locale)} {tr('of')} {progress.total.toLocaleString(locale)}</span>
                       <span className="font-medium tabular-nums">{progressPct}%</span>
                     </div>
                     <div className="h-1 rounded-full bg-foreground/[0.07] overflow-hidden">
@@ -699,16 +704,16 @@ export function FolderRecover() {
         <div className="flex-1 min-w-0 flex items-center gap-3 text-sm">
           {selected.size > 0 ? (
             <>
-              <span className="font-medium tabular-nums">{plural(selected.size, 'file')} selected</span>
-              {pinnedCount > 0 && <span className="text-xs text-primary inline-flex items-center gap-1"><Pin size={11} />{pinnedCount} pinned</span>}
-              {dateRange && <span className="text-xs text-faint truncate tabular-nums">last changed {fmt(dateRange.min)} to {fmt(dateRange.max)}</span>}
+              <span className="font-medium tabular-nums">{count('fileCount', selected.size)} {tr('selected')}</span>
+              {pinnedCount > 0 && <span className="text-xs text-primary inline-flex items-center gap-1"><Pin size={11} />{pinnedCount} {tr('pinnedLabel')}</span>}
+              {dateRange && <span className="text-xs text-faint truncate tabular-nums">{tr('lastChanged')} {fmt(dateRange.min)} {tr('to')} {fmt(dateRange.max)}</span>}
             </>
           ) : (
-            <span className="text-muted-foreground">Tick the files you want back.</span>
+            <span className="text-muted-foreground">{tr('tickTheFilesYouWantBack')}</span>
           )}
         </div>
         <Button icon={<Eye size={14} />} onClick={() => void runRecover({ ...buildArgs(), dryRun: true })} disabled={selected.size === 0 || running}>
-          Preview
+          {tr('preview')}
         </Button>
         <Button
           variant={mode === 'restore' ? 'danger' : 'primary'}
@@ -717,7 +722,7 @@ export function FolderRecover() {
           onClick={startRecover}
           disabled={selected.size === 0 || running || (mode === 'export' && !dest)}
         >
-          {running ? 'Recovering' : mode === 'restore' ? `Replace ${selected.size > 0 ? plural(selected.size, 'file') : 'files'}` : `Copy ${selected.size > 0 ? plural(selected.size, 'file') : 'files'}`}
+          {running ? tr('recovering') : recoverLabel(mode, selected.size)}
         </Button>
       </footer>
 
@@ -758,23 +763,23 @@ function ResultPanel({ result }: { result: BulkRecoverResult }) {
           {ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
         </span>
         <span className="text-sm font-medium flex-1">
-          {result.succeeded.toLocaleString()} of {plural(result.total, 'file')} recovered
+          {tr('recoveryComplete', result.succeeded.toLocaleString(locale), count('fileCount', result.total))}
         </span>
         <span className="text-xs text-faint tabular-nums">{fmtBytes(result.bytesWritten)}</span>
       </div>
-      {result.skipped > 0 && <p className="text-xs text-muted-foreground mt-2 ml-[38px]">{plural(result.skipped, 'file')} skipped because they already existed.</p>}
-      {result.abortedReason === 'disk_full' && <p className="text-xs text-negative mt-2 ml-[38px]">Stopped early because the destination disk is full.</p>}
+      {result.skipped > 0 && <p className="text-xs text-muted-foreground mt-2 ml-[38px]">{count('fileCount', result.skipped)} {tr('skippedBecauseTheyAlreadyExisted')}</p>}
+      {result.abortedReason === 'disk_full' && <p className="text-xs text-negative mt-2 ml-[38px]">{tr('diskFullNotice')}</p>}
       {result.failed.length > 0 && (
         <div className="mt-2 ml-[38px]">
           <button onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
             <ChevronDown size={12} className={`transition-transform duration-300 ease-zftm ${open ? 'rotate-180' : ''}`} />
-            {plural(result.failed.length, 'file')} failed
+            {count('fileCount', result.failed.length)} {tr('failed')}
           </button>
           {open && (
             <div className="mt-2 space-y-1 max-h-40 overflow-auto selectable">
               {result.failed.map((f) => (
                 <p key={f.relPath} className="font-mono text-2xs leading-relaxed">
-                  <span className="text-foreground/70">{f.relPath}</span> <span className="text-negative">{f.error}</span>
+                  <span className="text-foreground/70">{f.relPath}</span> <span className="text-negative">{diagnostic(f.error)}</span>
                 </p>
               ))}
             </div>
@@ -802,11 +807,14 @@ function PreviewSheet({ result, mode, onClose, onConfirm }: {
     ?? r?.failed.map((f) => ({ relPath: f.relPath, skipReason: f.error, snapshotAt: null, snapshotSource: null, sizeBytes: null })) ?? [];
 
   return (
-    <Sheet open={!!result} onClose={onClose} width={620} label="Preview" className="max-h-[84vh]">
+    <Sheet open={!!result} onClose={onClose} width={620} label={tr('preview')} className="max-h-[84vh]">
       <SheetHeader
         icon={<Eye size={18} />}
-        title="Preview"
-        description={r ? `${plural(r.succeeded, 'file')} would be recovered, ${fmtBytes(r.bytesWritten)} in total.${skipped.length ? ` ${plural(skipped.length, 'file')} would be skipped.` : ''}` : null}
+        title={tr('preview')}
+        description={r ? [
+          tr('toRecover', count('fileCount', r.succeeded), fmtBytes(r.bytesWritten)),
+          skipped.length ? tr('toSkip', count('fileCount', skipped.length)) : '',
+        ].join(' ').trim() : null}
         onClose={onClose}
       />
       {skipped.length > 0 && (
@@ -815,13 +823,13 @@ function PreviewSheet({ result, mode, onClose, onConfirm }: {
             size="sm"
             value={tab}
             onChange={setTab}
-            ariaLabel="Preview list"
-            options={[{ value: 'covered', label: 'Recovered', count: covered.length }, { value: 'skipped', label: 'Skipped', count: skipped.length }]}
+            ariaLabel={tr('previewList')}
+            options={[{ value: 'covered', label: tr('previewRecovered'), count: covered.length }, { value: 'skipped', label: tr('skipped'), count: skipped.length }]}
           />
         </div>
       )}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 scroll-fade-y">
-        {tab === 'covered' && covered.length === 0 && <p className="text-sm text-muted-foreground text-center py-10">No file would be recovered with these settings.</p>}
+        {tab === 'covered' && covered.length === 0 && <p className="text-sm text-muted-foreground text-center py-10">{tr('emptyPreview')}</p>}
         {tab === 'covered' && covered.map((item) => (
           <div key={item.relPath} className="flex items-center gap-3 h-10 px-2.5 rounded-[calc(9px*var(--rs))] hover:bg-foreground/[0.04]">
             <FileIcon path={item.relPath} size={14} className="text-muted-foreground" />
@@ -832,21 +840,21 @@ function PreviewSheet({ result, mode, onClose, onConfirm }: {
           </div>
         ))}
         {tab === 'skipped' && skipped.map((item) => (
-          <div key={item.relPath} className="flex items-center gap-3 h-10 px-2.5 rounded-[calc(9px*var(--rs))]">
+          <div key={item.relPath} className="flex items-center gap-3 min-h-10 py-2 px-2.5 rounded-[calc(9px*var(--rs))]">
             <XCircle size={13} className="text-negative shrink-0" />
             <span className="text-sm font-mono text-muted-foreground flex-1 min-w-0 truncate" title={item.relPath}>{item.relPath}</span>
-            <span className="text-xs text-faint shrink-0 max-w-[200px] truncate" title={item.skipReason ?? ''}>{item.skipReason}</span>
+            <span className="text-xs text-faint max-w-[55%] break-all selectable" title={diagnostic(item.skipReason)}>{diagnostic(item.skipReason)}</span>
           </div>
         ))}
       </div>
       <div className="flex items-center gap-3 px-6 py-4 border-t border-[hsl(var(--line))] shrink-0">
         {r && r.succeeded === 0 ? (
-          <p className="flex-1 text-xs text-caution flex items-center gap-1.5"><TriangleAlert size={12} />Change the options and try again.</p>
+          <p className="flex-1 text-xs text-caution flex items-center gap-1.5"><TriangleAlert size={12} />{tr('changeTheOptionsAndTryAgain')}</p>
         ) : <div className="flex-1" />}
-        <Button onClick={onClose}>Back</Button>
+        <Button onClick={onClose}>{tr('back')}</Button>
         {r && r.succeeded > 0 && (
           <Button variant={mode === 'restore' ? 'danger' : 'primary'} icon={mode === 'restore' ? <RotateCcw size={14} /> : <FolderDown size={14} />} onClick={onConfirm} data-autofocus>
-            {mode === 'restore' ? `Replace ${plural(r.succeeded, 'file')}` : `Copy ${plural(r.succeeded, 'file')}`}
+            {recoverLabel(mode, r.succeeded)}
           </Button>
         )}
       </div>
@@ -862,19 +870,19 @@ function ConflictSheet({ open, conflicts, onOverwrite, onSkip, onCancel }: {
   onCancel: () => void;
 }) {
   return (
-    <Sheet open={open} onClose={onCancel} width={460} label="Files already exist">
+    <Sheet open={open} onClose={onCancel} width={460} label={tr('filesAlreadyExist')}>
       <SheetHeader
         icon={<TriangleAlert size={18} />}
-        title="Some files are already there"
-        description={`${plural(conflicts.length, 'file')} already ${conflicts.length === 1 ? 'exists' : 'exist'} in the folder you picked.`}
+        title={tr('someFilesAreAlreadyThere')}
+        description={count('conflictCount', conflicts.length)}
       />
       <div className="mx-6 mt-3 max-h-40 overflow-auto rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))] p-2.5 space-y-0.5 selectable">
-        {conflicts.map((p) => <p key={p} className="text-xs font-mono text-muted-foreground truncate">{p}</p>)}
+        {conflicts.map((p) => <p key={p} className="text-xs font-mono text-muted-foreground break-all">{p}</p>)}
       </div>
       <div className="flex justify-end gap-2 px-6 py-5">
-        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button onClick={onSkip} data-autofocus>Keep existing</Button>
-        <Button variant="danger" onClick={onOverwrite}>Overwrite them</Button>
+        <Button variant="ghost" onClick={onCancel}>{tr('cancel')}</Button>
+        <Button onClick={onSkip} data-autofocus>{tr('keepExisting')}</Button>
+        <Button variant="danger" onClick={onOverwrite}>{tr('overwriteThem')}</Button>
       </div>
     </Sheet>
   );

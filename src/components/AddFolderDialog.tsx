@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { FolderPlus } from 'lucide-react';
 import { Sheet, SheetHeader, SheetFooter } from './ui/Sheet';
@@ -28,25 +29,25 @@ export function AddFolderDialog({ path, onConfirm, onCancel, isLoading }: Props)
   const folderName = shown.split(/[\\/]/).filter(Boolean).pop() ?? shown;
 
   return (
-    <Sheet open={path != null} onClose={onCancel} width={680} label={`Watch ${folderName}`} dismissible={!isLoading}>
+    <Sheet open={path != null} onClose={onCancel} width={680} label={tr('watch', folderName)} dismissible={!isLoading}>
       <SheetHeader
         icon={<FolderPlus size={18} />}
-        title={<>Watch <span className="text-foreground">{folderName}</span></>}
+        title={<>{tr('watchLabel')} <span className="text-foreground">{folderName}</span></>}
         description={<CopyPath path={shown} className="text-xs" />}
         onClose={isLoading ? undefined : onCancel}
       />
       <div className="px-6 pt-3 pb-1 overflow-auto">
         <p className="text-sm text-muted-foreground leading-relaxed mb-4">
-          Everything ticked gets a first version now, and a new one each time it changes.
+          {tr('watchSelectionHint')}
         </p>
         {shown && <FolderContentPicker root={shown} globs={globs} onChange={setGlobs} height={300} />}
       </div>
       <SheetFooter className="justify-between">
-        <span className="text-xs text-faint">You can change this any time in the folder's settings.</span>
+        <span className="text-xs text-faint">{tr('watchSettingsHint')}</span>
         <div className="flex gap-2">
-          <Button onClick={onCancel} disabled={isLoading}>Cancel</Button>
+          <Button onClick={onCancel} disabled={isLoading}>{tr('cancel')}</Button>
           <Button variant="primary" loading={isLoading} onClick={() => onConfirm(globs)} data-autofocus>
-            Start watching
+            {tr('startWatching')}
           </Button>
         </div>
       </SheetFooter>

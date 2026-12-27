@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { invoke } from '@tauri-apps/api/core';
 
 export type Mode = 'dark' | 'light' | 'system';
@@ -16,33 +17,33 @@ export interface Palette { id: string; label: string; hue: number; sat: number; 
 export interface Accent { id: string; label: string; dark: [number, number, number]; light: [number, number, number] }
 
 export const PALETTES: Palette[] = [
-  { id: 'graphite', label: 'Graphite', hue: 228, sat: 1, darkShift: 0, lightShift: 0 },
-  { id: 'midnight', label: 'Midnight', hue: 222, sat: 3.2, darkShift: 0.5, lightShift: 0 },
-  { id: 'obsidian', label: 'Obsidian', hue: 240, sat: 0.15, darkShift: -4.5, lightShift: 1.5 },
-  { id: 'slate', label: 'Slate', hue: 214, sat: 2.3, darkShift: 5, lightShift: -1.5 },
-  { id: 'forest', label: 'Forest', hue: 152, sat: 1.9, darkShift: 0, lightShift: 0 },
-  { id: 'mocha', label: 'Mocha', hue: 28, sat: 2, darkShift: 0.5, lightShift: -0.5 },
-  { id: 'plum', label: 'Plum', hue: 284, sat: 1.8, darkShift: 0.5, lightShift: 0 },
+  { id: 'graphite', get label() { return tr('graphite'); }, hue: 228, sat: 1, darkShift: 0, lightShift: 0 },
+  { id: 'midnight', get label() { return tr('midnight'); }, hue: 222, sat: 3.2, darkShift: 0.5, lightShift: 0 },
+  { id: 'obsidian', get label() { return tr('obsidian'); }, hue: 240, sat: 0.15, darkShift: -4.5, lightShift: 1.5 },
+  { id: 'slate', get label() { return tr('slate'); }, hue: 214, sat: 2.3, darkShift: 5, lightShift: -1.5 },
+  { id: 'forest', get label() { return tr('forest'); }, hue: 152, sat: 1.9, darkShift: 0, lightShift: 0 },
+  { id: 'mocha', get label() { return tr('mocha'); }, hue: 28, sat: 2, darkShift: 0.5, lightShift: -0.5 },
+  { id: 'plum', get label() { return tr('plum'); }, hue: 284, sat: 1.8, darkShift: 0.5, lightShift: 0 },
 ];
 
 export const ACCENTS: Accent[] = [
-  { id: 'blue', label: 'Blue', dark: [214, 92, 63], light: [214, 88, 50] },
-  { id: 'indigo', label: 'Indigo', dark: [236, 84, 70], light: [236, 68, 56] },
-  { id: 'violet', label: 'Violet', dark: [262, 83, 72], light: [262, 66, 56] },
-  { id: 'pink', label: 'Pink', dark: [330, 82, 70], light: [330, 72, 50] },
-  { id: 'red', label: 'Red', dark: [356, 84, 66], light: [356, 72, 50] },
-  { id: 'orange', label: 'Orange', dark: [24, 94, 62], light: [22, 88, 48] },
-  { id: 'amber', label: 'Amber', dark: [40, 96, 58], light: [34, 94, 40] },
-  { id: 'green', label: 'Green', dark: [150, 58, 52], light: [152, 72, 29] },
-  { id: 'teal', label: 'Teal', dark: [178, 66, 48], light: [182, 82, 27] },
-  { id: 'mono', label: 'Graphite', dark: [222, 12, 86], light: [225, 16, 22] },
+  { id: 'blue', get label() { return tr('blue'); }, dark: [214, 92, 63], light: [214, 88, 50] },
+  { id: 'indigo', get label() { return tr('indigo'); }, dark: [236, 84, 70], light: [236, 68, 56] },
+  { id: 'violet', get label() { return tr('violet'); }, dark: [262, 83, 72], light: [262, 66, 56] },
+  { id: 'pink', get label() { return tr('pink'); }, dark: [330, 82, 70], light: [330, 72, 50] },
+  { id: 'red', get label() { return tr('red'); }, dark: [356, 84, 66], light: [356, 72, 50] },
+  { id: 'orange', get label() { return tr('orange'); }, dark: [24, 94, 62], light: [22, 88, 48] },
+  { id: 'amber', get label() { return tr('amber'); }, dark: [40, 96, 58], light: [34, 94, 40] },
+  { id: 'green', get label() { return tr('green'); }, dark: [150, 58, 52], light: [152, 72, 29] },
+  { id: 'teal', get label() { return tr('teal'); }, dark: [178, 66, 48], light: [182, 82, 27] },
+  { id: 'mono', get label() { return tr('graphite'); }, dark: [222, 12, 86], light: [225, 16, 22] },
 ];
 
 export const RADII = [
-  { value: 0.2, label: 'Sharp' },
-  { value: 0.55, label: 'Crisp' },
-  { value: 1, label: 'Soft' },
-  { value: 1.45, label: 'Round' },
+  { value: 0.2, get label() { return tr('sharp'); } },
+  { value: 0.55, get label() { return tr('crisp'); } },
+  { value: 1, get label() { return tr('soft'); } },
+  { value: 1.45, get label() { return tr('round'); } },
 ];
 
 export const DEFAULT_APPEARANCE: Appearance = { mode: 'dark', palette: 'graphite', accent: 'blue', radius: 1, folderIcons: 'own' };

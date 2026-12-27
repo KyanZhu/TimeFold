@@ -1,3 +1,5 @@
+import { useToast } from '@/context/ToastContext';
+import { tr, type MessageKey } from '@/lib/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -14,6 +16,30 @@ interface QaProgress {
   total: number;
   result: QaTestResult;
 }
+
+const TEST_NAMES: Record<string, MessageKey> = {
+  global_settings: 'qa_global_settings',
+  binary_detect: 'qa_binary_detect',
+  binary_cap: 'qa_binary_cap',
+  text_cap: 'qa_text_cap',
+  ignore_rules: 'qa_ignore_rules',
+  zstd_compress: 'qa_zstd_compress',
+  retention: 'qa_retention',
+  min_interval: 'qa_min_interval',
+  max_depth: 'qa_max_depth',
+  debounce: 'qa_debounce',
+  rec_export: 'qa_rec_export',
+  rec_pinned: 'qa_rec_pinned',
+  rec_nth: 'qa_rec_nth',
+  rec_asof_before: 'qa_rec_asof_before',
+  rec_asof_after: 'qa_rec_asof_after',
+  rec_restore: 'qa_rec_restore',
+  rec_dryrun: 'qa_rec_dryrun',
+  rec_conflict_det: 'qa_rec_conflict_det',
+  rec_conflict_ow: 'qa_rec_conflict_ow',
+  rec_pin_missing: 'qa_rec_pin_missing',
+  rec_ignore: 'qa_rec_ignore',
+};
 
 const TEST_ICONS: Record<string, React.ReactNode> = {
   global_settings: <Settings2 size={13} />,
@@ -33,9 +59,9 @@ function ResultRow({ result, animate }: { result: QaTestResult; animate: boolean
     <div className={`flex items-center gap-3 px-4 h-11 ${animate ? 'animate-fade-in' : ''}`}>
       {result.passed ? <CheckCircle2 size={15} className="text-positive shrink-0" /> : <XCircle size={15} className="text-negative shrink-0" />}
       <span className="text-faint shrink-0">{TEST_ICONS[result.id] ?? null}</span>
-      <span className="text-sm shrink-0">{result.name}</span>
-      <span className="text-xs text-muted-foreground truncate flex-1 min-w-0" title={result.message}>{result.message}</span>
-      <span className="text-2xs text-faint tabular-nums shrink-0">{result.duration_ms} ms</span>
+      <span className="text-sm shrink-0">{TEST_NAMES[result.id] ? tr(TEST_NAMES[result.id]) : result.name}</span>
+      <span className="text-xs text-muted-foreground truncate flex-1 min-w-0" title={result.message}>{tr(result.passed ? 'qaPassed' : 'qaFailed')} · {result.message}</span>
+      <span className="text-2xs text-faint tabular-nums shrink-0">{result.duration_ms} {tr('ms')}</span>
     </div>
   );
 }
@@ -52,6 +78,8 @@ export function DevPanel() {
       unlistenRef.current?.();
     };
   }, []);
+
+  const { toast } = useToast();
 
   async function start() {
     unlistenRef.current?.();
@@ -78,7 +106,8 @@ export function DevPanel() {
       const all = await runQaSuite();
       setResults(all);
       setDone(true);
-    } catch {
+    } catch (error) {
+      toast('error', tr('qaError', error));
       setDone(true);
     } finally {
       setRunning(false);
@@ -97,10 +126,9 @@ export function DevPanel() {
       <div className="rounded-xl bg-card shadow-card p-5 flex items-start gap-4">
         <span className="w-10 h-10 rounded-[calc(11px*var(--rs))] bg-foreground/[0.055] text-muted-foreground grid place-items-center shrink-0"><FlaskConical size={18} /></span>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium">Check that every setting works</p>
+          <p className="text-sm font-medium">{tr('checkThatEverySettingWorks')}</p>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-            Runs each setting against real files in a temporary folder: binary detection, size limits, skip rules, compression,
-            how long versions are kept, spacing between versions, subfolder depth and the wait after a save. Your folders are not touched.
+            {tr('selfTestDescription')}
           </p>
         </div>
         <Button
@@ -109,7 +137,7 @@ export function DevPanel() {
           loading={running}
           onClick={() => void start()}
         >
-          {done ? 'Run again' : 'Run'}
+          {done ? tr('runAgain') : tr('run')}
         </Button>
       </div>
 
@@ -119,10 +147,10 @@ export function DevPanel() {
             {running ? <Spinner size={14} className="text-primary" /> : allPassed ? <CheckCircle2 size={15} className="text-positive" /> : <XCircle size={15} className="text-negative" />}
             <span className="text-sm font-medium flex-1">
               {running
-                ? (progressInfo ? `Running ${progressInfo.index + 1} of ${progressInfo.total}` : 'Starting')
-                : `${passed} of ${total} passed`}
+                ? (progressInfo ? tr('runningOf', progressInfo.index + 1, progressInfo.total) : tr('starting'))
+                : tr('ofPassed', passed, total)}
             </span>
-            {done && <span className="text-xs text-faint tabular-nums">{totalMs} ms</span>}
+            {done && <span className="text-xs text-faint tabular-nums">{totalMs} {tr('ms')}</span>}
           </div>
           <div className="divide-y divide-[hsl(var(--line))]">
             {results.map((r, i) => <ResultRow key={r.id} result={r} animate={running && i === results.length - 1} />)}

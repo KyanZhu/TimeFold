@@ -1,3 +1,5 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr } from '@/lib/i18n';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
@@ -48,8 +50,8 @@ function DropOverlay({ visible }: { visible: boolean }) {
           <div className="w-14 h-14 rounded-2xl bg-primary/14 text-primary grid place-items-center shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)] mb-4">
             <FolderDown size={26} />
           </div>
-          <p className="text-lg font-semibold">Drop to start watching</p>
-          <p className="text-sm text-muted-foreground mt-1.5 max-w-[280px]">Common build folders like node_modules and target are skipped.</p>
+          <p className="text-lg font-semibold">{tr('dropToStartWatching')}</p>
+          <p className="text-sm text-muted-foreground mt-1.5 max-w-[280px]">{tr('commonExclusionsHint')}</p>
         </div>
       </div>
     </div>,
@@ -70,7 +72,7 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
       const path = await pickFolder();
       if (path) setPendingPath(path);
     } catch (e) {
-      toast('error', `Could not open the folder picker: ${String(e)}`);
+      toast('error', tr('couldNotOpenTheFolderPicker', diagnostic(e)));
     }
   }, [toast]);
 
@@ -95,10 +97,10 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
           addFolder.mutate(
             { path, config: DEFAULT_CONFIG },
             {
-              onError: (e) => toast('error', String(e)),
+              onError: (e) => toast('error', diagnostic(e)),
               onSuccess: (folder) => {
-                toast('success', `Watching ${nameOf(path)}. Common build folders are skipped.`, {
-                  action: { label: 'Settings', onClick: () => navigate(`/folder/${folder.id}/settings`) },
+                toast('success', tr('watchingCommonBuildFoldersAreSkipped', nameOf(path)), {
+                  action: { label: tr('settings'), onClick: () => navigate(`/folder/${folder.id}/settings`) },
                 });
                 navigate(`/folder/${folder.id}`);
               },
@@ -116,9 +118,9 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
     addFolder.mutate(
       { path, config: { ...DEFAULT_CONFIG, ignore_globs: ignoreGlobs } },
       {
-        onError: (e) => toast('error', String(e)),
+        onError: (e) => toast('error', diagnostic(e)),
         onSuccess: (folder) => {
-          toast('success', `Watching ${nameOf(path)}.`);
+          toast('success', tr('watchingToast', nameOf(path)));
           setPendingPath(null);
           navigate(`/folder/${folder.id}`);
         },

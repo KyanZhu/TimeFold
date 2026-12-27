@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import {
   createContext,
   useCallback,
@@ -92,7 +93,7 @@ function ToastItem({ t, onDismiss, onRemoved }: { t: Toast; onDismiss: (id: numb
       <button
         onClick={() => onDismiss(t.id)}
         className="press shrink-0 w-7 h-7 rounded-full grid place-items-center text-faint hover:text-foreground hover:bg-foreground/[0.07]"
-        aria-label="Dismiss"
+        aria-label={tr('dismiss')}
       >
         <X size={13} />
       </button>

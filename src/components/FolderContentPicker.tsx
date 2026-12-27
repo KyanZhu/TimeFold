@@ -1,3 +1,5 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr, locale } from '@/lib/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight, Plus, RotateCcw, ShieldCheck, TriangleAlert } from 'lucide-react';
@@ -47,7 +49,7 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
     const id = request.current;
     setLoading((s) => new Set([...s, ...dirs]));
     const results = await Promise.all(dirs.map((d) =>
-      listDirectory(root, d, currentGlobs).then((r) => ({ d, r, e: null as string | null })).catch((e) => ({ d, r: null, e: String(e) }))));
+      listDirectory(root, d, currentGlobs).then((r) => ({ d, r, e: null as string | null })).catch((e) => ({ d, r: null, e: diagnostic(e) }))));
     setLoading((s) => { const n = new Set(s); dirs.forEach((d) => n.delete(d)); return n; });
     if (id !== request.current) return;
     setChildren((prev) => {
@@ -89,11 +91,11 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
     const walk = (dir: string, depth: number) => {
       const list = children.get(dir);
       if (!list) {
-        if (errors.has(dir)) out.push({ kind: 'status', dir, depth, text: `Couldn't read this folder: ${errors.get(dir)}` });
-        else out.push({ kind: 'status', dir, depth, text: 'Loading', loading: true });
+        if (errors.has(dir)) out.push({ kind: 'status', dir, depth, text: tr('folderReadError', errors.get(dir)) });
+        else out.push({ kind: 'status', dir, depth, text: tr('loading'), loading: true });
         return;
       }
-      if (list.length === 0) out.push({ kind: 'status', dir, depth, text: dir ? 'Empty folder' : 'This folder is empty' });
+      if (list.length === 0) out.push({ kind: 'status', dir, depth, text: dir ? tr('emptyFolder') : tr('thisFolderIsEmpty') });
       for (const entry of list) {
         out.push({ kind: 'entry', entry, depth });
         if (entry.isDir && expanded.has(entry.relPath)) walk(entry.relPath, depth + 1);
@@ -101,7 +103,7 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
     };
     walk('', 0);
     return out;
-  }, [children, errors, expanded]);
+  }, [children, errors, expanded, locale]);
 
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_H, overscan: 12 });
 
@@ -167,7 +169,7 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
     <div className="space-y-3">
       {showPatterns && (
         <div>
-          <p className="text-xs text-muted-foreground mb-2">Skip everywhere in this folder</p>
+          <p className="text-xs text-muted-foreground mb-2">{tr('skipEverywhereInThisFolder')}</p>
           <div className="flex flex-wrap gap-1.5">
             {[...COMMON_PATTERNS, ...extraPatterns].map((p) => {
               const on = patterns.includes(p);
@@ -192,10 +194,10 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustom(); } }}
                 placeholder="*.psd"
                 spellCheck={false}
-                aria-label="Add a rule"
+                aria-label={tr('addARule')}
                 className="bg-transparent outline-none text-2xs font-mono w-20 placeholder:text-faint"
               />
-              <button type="button" onClick={addCustom} disabled={!custom.trim()} aria-label="Add rule" className="w-5 h-5 grid place-items-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <button type="button" onClick={addCustom} disabled={!custom.trim()} aria-label={tr('addRule')} className="w-5 h-5 grid place-items-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <Plus size={11} />
               </button>
             </div>
@@ -205,18 +207,18 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
 
       <div className="rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))] overflow-hidden">
         <div className="flex items-center gap-2 h-9 px-3 border-b border-[hsl(var(--line))] text-xs">
-          <span className="text-muted-foreground flex-1 min-w-0 truncate">Untick anything you don't want versions of</span>
+          <span className="text-muted-foreground flex-1 min-w-0 truncate">{tr('excludeHint')}</span>
           {excludes.length + includes.length > 0 && (
             <button
               type="button"
               onClick={() => onChange(patterns)}
               className="press inline-flex items-center gap-1 h-6 px-2 rounded-[calc(6px*var(--rs))] text-2xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06]"
             >
-              <RotateCcw size={11} />Undo ticks
+              <RotateCcw size={11} />{tr('undoTicks')}
             </button>
           )}
         </div>
-        <div ref={scrollRef} className="overflow-y-auto overflow-x-hidden px-1.5 py-1.5 scroll-fade-y" style={{ height }} role="tree" aria-label="Folder contents">
+        <div ref={scrollRef} className="overflow-y-auto overflow-x-hidden px-1.5 py-1.5 scroll-fade-y" style={{ height }} role="tree" aria-label={tr('folderContents')}>
           {rootLoading ? (
             <div className="h-full grid place-items-center"><Spinner size={16} className="text-faint" /></div>
           ) : (
@@ -251,7 +253,7 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
                       state={checkState(entry, state)}
                       onToggle={() => toggle(entry)}
                       disabled={state === 'protected' || blocked}
-                      label={`${off ? 'Include' : 'Skip'} ${entry.name}`}
+                      label={`${off ? tr('include') : tr('skip')} ${entry.name}`}
                     />
                     {entry.isDir ? (
                       <ChevronRight size={13} className={`shrink-0 text-faint transition-transform duration-300 ease-zftm ${open ? 'rotate-90' : ''}`} />
@@ -263,13 +265,13 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
                     {entry.isDir && entry.items != null && <span className="text-2xs text-faint tabular-nums shrink-0">{entry.items}</span>}
                     <span className="flex-1" />
                     {state === 'protected' && (
-                      <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground shrink-0" data-tip="ZFileTimeMachine's own data is always skipped">
-                        <ShieldCheck size={11} />App data
+                      <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground shrink-0" data-tip={tr('appDataTip')}>
+                        <ShieldCheck size={11} />{tr('appData')}
                       </span>
                     )}
-                    {state === 'off-rule' && !blocked && <span className="text-2xs text-faint shrink-0">matches a rule</span>}
+                    {state === 'off-rule' && !blocked && <span className="text-2xs text-faint shrink-0">{tr('matchesARule')}</span>}
                     <span className={`text-2xs font-mono tabular-nums shrink-0 w-16 text-right ${off ? 'text-faint/70' : 'text-faint'}`}>
-                      {entry.isDir && entry.size == null && !off ? 'large' : fmtSize(entry.size)}
+                      {entry.isDir && entry.size == null && !off ? tr('large') : fmtSize(entry.size)}
                     </span>
                   </div>
                 );

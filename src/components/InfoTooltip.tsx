@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import { Popover } from './ui/Popover';
@@ -21,7 +22,7 @@ export function InfoTooltip({ title, body, iconSize = 13 }: Props) {
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
         className={`press w-5 h-5 rounded-full grid place-items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60
                     ${open ? 'text-foreground bg-foreground/[0.08]' : 'text-faint hover:text-foreground'}`}
-        aria-label={`About ${title}`}
+        aria-label={tr('approximateCount', title)}
         aria-expanded={open}
       >
         <Info size={iconSize} />

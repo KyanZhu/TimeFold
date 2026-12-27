@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { Keyboard } from 'lucide-react';
 import { Sheet, SheetHeader } from './ui/Sheet';
 import { IS_MAC } from '@/lib/platform';
@@ -5,23 +6,23 @@ import { IS_MAC } from '@/lib/platform';
 const MOD = IS_MAC ? '⌘' : 'Ctrl';
 
 const SHORTCUTS: { keys: string[]; desc: string }[] = [
-  { keys: [MOD, 'K'], desc: 'Search files, folders and actions' },
-  { keys: [MOD, 'B'], desc: 'Show or hide the sidebar' },
-  { keys: ['↑', '↓'], desc: 'Move through files and versions' },
-  { keys: ['↵'], desc: 'Restore the selected version' },
-  { keys: [MOD, 'F'], desc: 'Find in a comparison' },
-  { keys: [MOD, '↵'], desc: 'Save a note' },
-  { keys: [MOD, 'S'], desc: 'Save changed settings' },
-  { keys: [MOD, 'A'], desc: 'Select every file when recovering' },
-  { keys: ['Esc'], desc: 'Close a dialog or menu' },
-  { keys: ['Right-click'], desc: 'More actions for a folder, file or version' },
-  { keys: ['?'], desc: 'Show this list' },
+  { keys: [MOD, 'K'], get desc() { return tr('searchFilesFoldersAndActions'); } },
+  { keys: [MOD, 'B'], get desc() { return tr('showOrHideTheSidebar'); } },
+  { keys: ['↑', '↓'], get desc() { return tr('moveThroughFilesAndVersions'); } },
+  { keys: ['↵'], get desc() { return tr('restoreTheSelectedVersion'); } },
+  { keys: [MOD, 'F'], get desc() { return tr('findInAComparison'); } },
+  { keys: [MOD, '↵'], get desc() { return tr('saveANote'); } },
+  { keys: [MOD, 'S'], get desc() { return tr('saveChangedSettings'); } },
+  { keys: [MOD, 'A'], get desc() { return tr('selectEveryFileWhenRecovering'); } },
+  { keys: ['Esc'], get desc() { return tr('closeADialogOrMenu'); } },
+  { get keys() { return [tr('rightClick')]; }, get desc() { return tr('contextMenuShortcut'); } },
+  { keys: ['?'], get desc() { return tr('showThisList'); } },
 ];
 
 export function KeyboardShortcuts({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Sheet open={open} onClose={onClose} width={420} label="Keyboard shortcuts">
-      <SheetHeader icon={<Keyboard size={18} />} title="Keyboard shortcuts" onClose={onClose} />
+    <Sheet open={open} onClose={onClose} width={420} label={tr('keyboardShortcuts')}>
+      <SheetHeader icon={<Keyboard size={18} />} title={tr('keyboardShortcuts')} onClose={onClose} />
       <div className="px-6 pt-2 pb-6">
         {SHORTCUTS.map(({ keys, desc }) => (
           <div key={desc} className="flex items-center justify-between gap-4 py-2 border-b border-[hsl(var(--line))] last:border-0">

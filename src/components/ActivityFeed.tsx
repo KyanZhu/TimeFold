@@ -1,6 +1,8 @@
+import { tr, count, locale } from '@/lib/i18n';
 import { useLayoutEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { format, isToday, isYesterday } from 'date-fns';
+import { format } from '@/lib/time';
+import { isToday, isYesterday } from 'date-fns';
 import { Camera, Trash2, RotateCcw, ScanLine, RefreshCw, History, ShieldOff, Clock, Undo2, Pencil, Activity } from 'lucide-react';
 import { listActivityLog } from '@/lib/tauri';
 import { gsap, dur } from '@/lib/motion';
@@ -15,26 +17,30 @@ function describe(e: ActivityEntry): { icon: React.ReactNode; title: string; det
   switch (e.action) {
     case 'snapshot_created': {
       const by: Record<string, { icon: React.ReactNode; title: string }> = {
-        manual: { icon: <Camera size={13} />, title: 'Saved by hand' },
-        interval: { icon: <Clock size={13} />, title: 'Saved on schedule' },
-        'pre-rewind': { icon: <Undo2 size={13} />, title: 'Kept before a restore' },
-        initial: { icon: <ScanLine size={13} />, title: 'First version' },
+        manual: { icon: <Camera size={13} />, title: tr('savedByHand') },
+        interval: { icon: <Clock size={13} />, title: tr('savedOnSchedule') },
+        'pre-rewind': { icon: <Undo2 size={13} />, title: tr('keptBeforeARestore') },
+        initial: { icon: <ScanLine size={13} />, title: tr('firstVersion') },
       };
-      return by[e.reason ?? ''] ?? { icon: <Pencil size={13} />, title: 'Saved' };
+      return by[e.reason ?? ''] ?? { icon: <Pencil size={13} />, title: tr('saved') };
     }
-    case 'file_deleted': return { icon: <Trash2 size={13} />, title: 'Deleted', tone: 'neg' };
-    case 'rewind': return { icon: <RotateCcw size={13} />, title: 'Restored an earlier version', tone: 'accent' };
-    case 'bulk_recover': return { icon: <History size={13} />, title: 'Recovered files', detail: e.reason ?? undefined, tone: 'accent' };
-    case 'watcher_restart': return { icon: <RefreshCw size={13} />, title: 'Watching restarted' };
+    case 'file_deleted': return { icon: <Trash2 size={13} />, title: tr('deleted'), tone: 'neg' };
+    case 'rewind': return { icon: <RotateCcw size={13} />, title: tr('restoredAnEarlierVersion'), tone: 'accent' };
+    case 'bulk_recover': {
+      const match = e.reason?.match(/^mode=(\w+) ok=(\d+) fail=(\d+)$/);
+      return { icon: <History size={13} />, title: tr('recoveredFiles'), tone: 'accent',
+        detail: match ? tr('bulkSummary', tr(match[1] === 'export' ? 'copyToAFolder' : 'replaceInPlace'), match[2], match[3]) : e.reason ?? undefined };
+    }
+    case 'watcher_restart': return { icon: <RefreshCw size={13} />, title: tr('watchingRestarted') };
     case 'scan_complete': {
       const kv = Object.fromEntries((e.reason ?? '').split(' ').map((p) => p.split('=')));
       const total = kv.total;
       const changed = kv.new_or_changed ?? kv.new;
       return {
         icon: <ScanLine size={13} />,
-        title: 'Checked the folder',
+        title: tr('checkedTheFolder'),
         detail: total !== undefined && changed !== undefined
-          ? `${Number(total).toLocaleString()} files looked at, ${Number(changed).toLocaleString()} new or changed`
+          ? tr('checkedCount', count('fileCount', Number(total)), Number(changed).toLocaleString(locale))
           : undefined,
       };
     }
@@ -42,8 +48,8 @@ function describe(e: ActivityEntry): { icon: React.ReactNode; title: string; det
       const removed = (e.reason ?? '').match(/removed=(\d+)/)?.[1];
       return {
         icon: <ShieldOff size={13} />,
-        title: "Skipped ZFileTimeMachine's own data",
-        detail: removed ? `${Number(removed).toLocaleString()} ${removed === '1' ? 'file' : 'files'} removed from tracking` : undefined,
+        title: tr('excludedAppData'),
+        detail: removed ? tr('untracked', count('fileCount', Number(removed))) : undefined,
       };
     }
     default: return { icon: <Activity size={13} />, title: e.action.replace(/_/g, ' ') };
@@ -52,8 +58,8 @@ function describe(e: ActivityEntry): { icon: React.ReactNode; title: string; det
 
 function dayLabel(ts: number) {
   const d = new Date(ts);
-  if (isToday(d)) return 'Today';
-  if (isYesterday(d)) return 'Yesterday';
+  if (isToday(d)) return tr('today');
+  if (isYesterday(d)) return tr('yesterday');
   return format(d, 'EEEE, MMMM d');
 }
 
@@ -91,7 +97,7 @@ export function ActivityFeed({ folderId, onOpenFile }: Props) {
       <div className="flex-1 grid place-items-center px-8 text-center">
         <div>
           <Activity size={22} className="mx-auto text-faint mb-3" />
-          <p className="text-sm text-muted-foreground">Nothing has happened in this folder yet.</p>
+          <p className="text-sm text-muted-foreground">{tr('noActivity')}</p>
         </div>
       </div>
     );

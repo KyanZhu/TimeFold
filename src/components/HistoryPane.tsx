@@ -1,5 +1,8 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr, locale, count } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { format, isToday, isYesterday } from 'date-fns';
+import { format } from '@/lib/time';
+import { isToday, isYesterday } from 'date-fns';
 import { ago } from '@/lib/time';
 import {
   Camera, Clock, Undo2, Sparkles, Pause, Play, Copy, Check, RotateCcw, Maximize2, Search, X, History, Pencil, ScrollText as WholeFileIcon,
@@ -26,17 +29,17 @@ import { usePref, PREF_WHOLE_FILE } from '@/lib/prefs';
 type Range = 'all' | 'today' | 'week';
 
 const SOURCE: Record<string, { label: string; Icon: typeof Camera | null }> = {
-  change: { label: 'Saved', Icon: null },
-  manual: { label: 'Saved by hand', Icon: Camera },
-  interval: { label: 'Saved on schedule', Icon: Clock },
-  'pre-rewind': { label: 'Kept before a restore', Icon: Undo2 },
-  initial: { label: 'First version', Icon: Sparkles },
+  change: { get label() { return tr('saved'); }, Icon: null },
+  manual: { get label() { return tr('savedByHand'); }, Icon: Camera },
+  interval: { get label() { return tr('savedOnSchedule'); }, Icon: Clock },
+  'pre-rewind': { get label() { return tr('keptBeforeARestore'); }, Icon: Undo2 },
+  initial: { get label() { return tr('firstVersion'); }, Icon: Sparkles },
 };
 
 function dayLabel(ts: number) {
   const d = new Date(ts);
-  if (isToday(d)) return 'Today';
-  if (isYesterday(d)) return 'Yesterday';
+  if (isToday(d)) return tr('today');
+  if (isYesterday(d)) return tr('yesterday');
   return format(d, d.getFullYear() === new Date().getFullYear() ? 'EEEE, MMMM d' : 'MMMM d, yyyy');
 }
 
@@ -55,8 +58,8 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
 
 function ImagePreview({ snapshot, current, name }: { snapshot: Snapshot; current?: Snapshot; name: string }) {
   const panes = current && current.id !== snapshot.id
-    ? [{ s: snapshot, label: `Version from ${format(new Date(snapshot.createdAt), 'MMM d, HH:mm')}` }, { s: current, label: 'Now' }]
-    : [{ s: snapshot, label: current?.id === snapshot.id ? 'This version is the file on disk' : `Version from ${format(new Date(snapshot.createdAt), 'MMM d, HH:mm')}` }];
+    ? [{ s: snapshot, label: tr('versionFrom', format(new Date(snapshot.createdAt), 'MMM d, HH:mm')) }, { s: current, label: tr('nowLabel') }]
+    : [{ s: snapshot, label: current?.id === snapshot.id ? tr('currentVersionHint') : tr('versionFrom', format(new Date(snapshot.createdAt), 'MMM d, HH:mm')) }];
   return (
     <div className={`h-full grid gap-3 ${panes.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
       {panes.map(({ s, label }) => (
@@ -68,7 +71,7 @@ function ImagePreview({ snapshot, current, name }: { snapshot: Snapshot; current
               draggable={false}
               className="max-w-full max-h-full object-contain rounded-[calc(4px*var(--rs))] shadow-[0_8px_30px_-12px_hsl(var(--shadow)/0.6)] opacity-0 transition-opacity duration-500"
               onLoad={(e) => e.currentTarget.classList.remove('opacity-0')}
-              onError={(e) => { e.currentTarget.replaceWith(Object.assign(document.createElement('p'), { className: 'text-sm text-muted-foreground', textContent: 'This preview could not be loaded.' })); }}
+              onError={(e) => { e.currentTarget.replaceWith(Object.assign(document.createElement('p'), { className: 'text-sm text-muted-foreground', textContent: tr('thisPreviewCouldNotBeLoaded') })); }}
             />
           </div>
           <figcaption className="h-8 shrink-0 px-3 flex items-center justify-between text-2xs border-t border-[hsl(var(--line))]">
@@ -94,32 +97,32 @@ function RestoreSheet({ open, file, snapshot, stats, pending, onCancel, onConfir
   const name = file.relPath.split('/').pop();
   useEffect(() => { if (open) setKeep(true); }, [open]);
   return (
-    <Sheet open={open} onClose={onCancel} width={440} label="Restore version" dismissible={!pending}>
+    <Sheet open={open} onClose={onCancel} width={440} label={tr('restoreVersion')} dismissible={!pending}>
       <SheetHeader
         icon={<RotateCcw size={18} />}
-        title={`Restore ${name}?`}
-        description={snapshot ? <>The file goes back to how it was on {format(new Date(snapshot.createdAt), "MMMM d 'at' HH:mm")}.</> : null}
+        title={tr('restore', name)}
+        description={snapshot ? tr('restoreDate', format(new Date(snapshot.createdAt), "MMMM d 'at' HH:mm")) : null}
       />
       <div className="px-6 pt-3 pb-2 space-y-3">
         {stats && (stats.added > 0 || stats.removed > 0) && (
           <div className="flex items-center gap-3 px-3.5 h-10 rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))] text-sm">
-            <span className="text-muted-foreground flex-1">Compared with the file now</span>
+            <span className="text-muted-foreground flex-1">{tr('comparedWithTheFileNow')}</span>
             <span className="tabular-nums text-positive font-medium">+{stats.added}</span>
             <span className="tabular-nums text-negative font-medium">−{stats.removed}</span>
           </div>
         )}
         <label className="flex items-start gap-3 px-3.5 py-3 rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))] cursor-pointer">
           <div className="flex-1">
-            <p className="text-sm font-medium text-foreground">Keep the current file as a version first</p>
-            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">So you can undo this restore. Recommended.</p>
+            <p className="text-sm font-medium text-foreground">{tr('keepCurrentBeforeRestore')}</p>
+            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{tr('soYouCanUndoThisRestore')}</p>
           </div>
-          <Switch checked={keep} onChange={setKeep} label="Keep the current file as a version first" />
+          <Switch checked={keep} onChange={setKeep} label={tr('keepCurrentBeforeRestore')} />
         </label>
       </div>
       <div className="flex justify-end gap-2 px-6 py-5">
-        <Button onClick={onCancel} disabled={pending}>Cancel</Button>
+        <Button onClick={onCancel} disabled={pending}>{tr('cancel')}</Button>
         <Button variant="primary" icon={<RotateCcw size={14} />} loading={pending} onClick={() => onConfirm(keep)} data-autofocus>
-          Restore
+          {tr('restoreLabel')}
         </Button>
       </div>
     </Sheet>
@@ -177,7 +180,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       else out.push({ label, items: [s] });
     }
     return out;
-  }, [visible]);
+  }, [visible, locale]);
 
   useEffect(() => {
     setSelectedId(null);
@@ -265,9 +268,9 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         onSuccess: () => {
           if (badge) flipState.current = Flip.getState(badge);
           setRestoreOpen(false);
-          toast('success', `Restored ${name} to ${format(new Date(selected.createdAt), 'MMM d, HH:mm')}.`);
+          toast('success', tr('restoredTo', name, format(new Date(selected.createdAt), 'MMM d, HH:mm')));
         },
-        onError: (e) => toast('error', `Couldn't restore ${name}: ${String(e)}`),
+        onError: (e) => toast('error', tr('restoreError', name, diagnostic(e))),
       },
     );
   }
@@ -283,9 +286,9 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
   function versionMenu(e: React.MouseEvent, s: Snapshot) {
     setSelectedId(s.id);
     openMenu(e, [
-      { label: 'Restore this version', icon: <RotateCcw size={14} />, disabled: s.id === current?.id, onClick: () => { setSelectedId(s.id); setRestoreOpen(true); } },
-      { label: 'Open the full comparison', icon: <Maximize2 size={14} />, disabled: isImage, onClick: () => { setSelectedId(s.id); setFullDiff(true); } },
-      { label: 'Copy date and time', icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(new Date(s.createdAt).toLocaleString()) },
+      { label: tr('restoreThisVersion'), icon: <RotateCcw size={14} />, disabled: s.id === current?.id, onClick: () => { setSelectedId(s.id); setRestoreOpen(true); } },
+      { label: tr('openTheFullComparison'), icon: <Maximize2 size={14} />, disabled: isImage, onClick: () => { setSelectedId(s.id); setFullDiff(true); } },
+      { label: tr('copyDateAndTime'), icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(new Date(s.createdAt).toLocaleString(locale)) },
     ]);
   }
 
@@ -299,27 +302,27 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       <div className="flex-1 min-w-0 pt-0.5">
         <h2 className="text-lg font-semibold truncate selectable" title={file.relPath}>{name}</h2>
         <div className="flex items-center gap-2 mt-0.5 min-w-0">
-          <CopyPath path={joinPath(folderPath, file.relPath)} display={dir ? `${dir}/` : 'Top level of the folder'} mono={!!dir} className="text-xs" />
+          <CopyPath path={joinPath(folderPath, file.relPath)} display={dir ? `${dir}/` : tr('topLevelOfTheFolder')} mono={!!dir} className="text-xs" />
           {file.noAutoSnapshot && (
             <span className="shrink-0 inline-flex items-center gap-1 h-[18px] px-1.5 rounded-[calc(5px*var(--rs))] text-2xs text-muted-foreground bg-foreground/[0.06]">
-              <Pause size={9} />Automatic versions paused
+              <Pause size={9} />{tr('automaticVersionsPaused')}
             </span>
           )}
         </div>
       </div>
       <div className="flex items-center gap-0.5 shrink-0 -mr-1">
         <IconButton
-          label="Save a version now"
+          label={tr('saveAVersionNow')}
           disabled={manualSnap.isPending}
           onClick={() => manualSnap.mutate(file.id, {
-            onSuccess: () => toast('success', `Saved a version of ${name}.`),
-            onError: (e) => toast('error', String(e)),
+            onSuccess: () => toast('success', tr('savedAVersionOf', name)),
+            onError: (e) => toast('error', diagnostic(e)),
           })}
         >
           <Camera size={16} />
         </IconButton>
         <IconButton
-          label={file.noAutoSnapshot ? 'Resume automatic versions' : 'Pause automatic versions'}
+          label={file.noAutoSnapshot ? tr('resumeAutomaticVersions') : tr('pauseAutomaticVersions')}
           active={file.noAutoSnapshot}
           onClick={() => setOverride.mutate({ id: file.id, noAutoSnapshot: !file.noAutoSnapshot })}
         >
@@ -328,13 +331,13 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         <span className="w-8 h-8 grid place-items-center">
           <NoteEditor
             initialNote={file.note}
-            label={`Note on ${name}`}
-            placeholder="What is this file, what to watch out for…"
+            label={tr('noteOn', name)}
+            placeholder={tr('fileNotePlaceholder')}
             onSave={(note) => setFileNote.mutate({ id: file.id, note })}
           />
         </span>
         <IconButton
-          label={copied ? 'Copied' : 'Copy full path'}
+          label={copied ? tr('copied') : tr('copyFullPath')}
           onClick={() => { void navigator.clipboard.writeText(joinPath(folderPath, file.relPath)); setCopied(true); setTimeout(() => setCopied(false), 1400); }}
         >
           {copied ? <Check size={16} className="text-positive" /> : <Copy size={16} />}
@@ -357,12 +360,12 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
             size="sm"
             value={range}
             onChange={setRange}
-            ariaLabel="Time range"
-            options={[{ value: 'all', label: 'All' }, { value: 'today', label: 'Today' }, { value: 'week', label: '7 days' }]}
+            ariaLabel={tr('timeRange')}
+            options={[{ value: 'all', label: tr('all') }, { value: 'today', label: tr('today') }, { value: 'week', label: tr('duration7Days') }]}
           />
           <div className="flex-1" />
           {hasNotes && (
-            <IconButton size="sm" label="Find versions by note" onClick={() => setNoteQuery('')}>
+            <IconButton size="sm" label={tr('findVersionsByNote')} onClick={() => setNoteQuery('')}>
               <Search size={14} />
             </IconButton>
           )}
@@ -374,10 +377,10 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
             value={noteQuery}
             onChange={(e) => setNoteQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setNoteQuery(null); } }}
-            placeholder="Find versions by note"
+            placeholder={tr('findVersionsByNote')}
             className="field !h-7 text-xs"
           />
-          <IconButton size="sm" label="Stop searching" onClick={() => setNoteQuery(null)}>
+          <IconButton size="sm" label={tr('stopSearching')} onClick={() => setNoteQuery(null)}>
             <X size={14} />
           </IconButton>
         </div>
@@ -391,7 +394,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       tabIndex={0}
       onKeyDown={onListKey}
       role="listbox"
-      aria-label={`Versions of ${name}`}
+      aria-label={tr('versionsOf', name)}
       className="relative flex-1 min-h-0 overflow-y-auto px-2 pb-4 outline-none scroll-fade-y"
     >
       <div ref={pillRef} aria-hidden className="absolute left-2 right-2 top-0 rounded-[calc(9px*var(--rs))] invisible pointer-events-none bg-primary/[0.12] shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.22)]" />
@@ -406,13 +409,13 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       {!isLoading && snapshots?.length === 0 && (
         <div className="px-4 py-10 text-center">
           <History size={20} className="mx-auto text-faint mb-2" />
-          <p className="text-sm text-muted-foreground">No versions yet.</p>
-          <p className="text-xs text-faint mt-1">The next time this file is saved, its first version appears here.</p>
+          <p className="text-sm text-muted-foreground">{tr('noVersionsYet')}</p>
+          <p className="text-xs text-faint mt-1">{tr('firstVersionHint')}</p>
         </div>
       )}
       {!isLoading && snapshots && snapshots.length > 0 && visible.length === 0 && (
         <p className="text-sm text-muted-foreground px-4 py-8 text-center">
-          {noteQuery ? 'No version has a note like that.' : range === 'today' ? 'No versions from today.' : 'No versions from the last 7 days.'}
+          {noteQuery ? tr('noMatchingVersionNotes') : range === 'today' ? tr('noVersionsFromToday') : tr('noVersionsThisWeek')}
         </p>
       )}
       {groups.map((g, gi) => (
@@ -448,17 +451,17 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
                     <time className={`text-sm tabular-nums ${isSel ? 'text-foreground font-medium' : 'text-foreground/85'}`} title={format(new Date(s.createdAt), 'PPpp')}>
                       {format(new Date(s.createdAt), 'HH:mm')}
                     </time>
-                    {gi === 0 && g.label === 'Today' && <span className="text-2xs text-faint truncate">{ago(s.createdAt)}</span>}
+                    {gi === 0 && g.label === tr('today') && <span className="text-2xs text-faint truncate">{ago(s.createdAt)}</span>}
                     <div className="flex-1" />
                     {src.Icon && <src.Icon size={12} className="text-faint shrink-0" data-tip={src.label} aria-label={src.label} />}
                     {isCurrent && (
                       <span data-flip-id="current-badge" className="shrink-0 h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-semibold bg-primary text-primary-foreground">
-                        Current
+                        {tr('current')}
                       </span>
                     )}
                     <span className="text-2xs tabular-nums shrink-0 min-w-[56px] text-right">
                       {st && st.added != null && st.removed != null ? (
-                        st.added === 0 && st.removed === 0 ? <span className="text-faint">no change</span> : (
+                        st.added === 0 && st.removed === 0 ? <span className="text-faint">{tr('noChange')}</span> : (
                           <>
                             <span className="text-positive">+{st.added}</span>
                             <span className="text-negative ml-1.5">−{st.removed}</span>
@@ -483,23 +486,23 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
     <div className="shrink-0 flex items-center gap-2 h-11 px-1">
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium truncate">
-          {selectedIsCurrent ? 'This is the file as it is now' : `Version from ${format(new Date(selected.createdAt), 'MMM d, HH:mm:ss')}`}
+          {selectedIsCurrent ? tr('thisIsTheFileAsIt') : tr('versionFrom', format(new Date(selected.createdAt), 'MMM d, HH:mm:ss'))}
         </p>
       </div>
       <NoteEditor
         variant="button"
         initialNote={selected.note}
-        label="Note on this version"
-        placeholder="Why this version matters…"
+        label={tr('noteOnThisVersion')}
+        placeholder={tr('whyThisVersionMatters')}
         onSave={(note) => setSnapNote.mutate({ id: selected.id, note })}
       />
       {!isImage && diff && !diff.is_binary && !diff.too_large && (
-        <IconButton size="sm" label={whole ? 'Show only the changes' : 'Always show the whole file'} active={whole} onClick={() => setWhole(!whole)}>
+        <IconButton size="sm" label={whole ? tr('showOnlyTheChanges') : tr('alwaysShowTheWholeFile')} active={whole} onClick={() => setWhole(!whole)}>
           <WholeFileIcon size={14} />
         </IconButton>
       )}
       {!isImage && diff && !diff.is_binary && !diff.too_large && (
-        <IconButton size="sm" label="Open the full comparison" onClick={() => setFullDiff(true)}>
+        <IconButton size="sm" label={tr('openTheFullComparison')} onClick={() => setFullDiff(true)}>
           <Maximize2 size={14} />
         </IconButton>
       )}
@@ -527,8 +530,8 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       <div className="shrink-0 flex items-center gap-3 pt-3">
         <p className="flex-1 min-w-0 text-xs text-muted-foreground truncate">
           {selected && !selectedIsCurrent && !isImage && diffStats && (diffStats.added + diffStats.removed > 0)
-            ? <>Brings back <span className="text-positive tabular-nums">{diffStats.added}</span> and removes <span className="text-negative tabular-nums">{diffStats.removed}</span> lines.</>
-            : selected && !selectedIsCurrent ? 'Replaces the file on disk with this version.' : ''}
+            ? <>{tr('bringsBack')} <span className="text-positive tabular-nums">{count('lineCount', diffStats.added)}</span> {tr('andRemoves')} <span className="text-negative tabular-nums">{count('lineCount', diffStats.removed)}</span></>
+            : selected && !selectedIsCurrent ? tr('overwriteWarning') : ''}
         </p>
         <Button
           variant="primary"
@@ -536,7 +539,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
           disabled={!selected || selectedIsCurrent}
           onClick={() => setRestoreOpen(true)}
         >
-          Restore this version
+          {tr('restoreThisVersion')}
         </Button>
       </div>
     </div>
@@ -566,11 +569,11 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         onConfirm={restore}
       />
 
-      <Sheet open={fullDiff && !!diff} onClose={() => setFullDiff(false)} width={1180} label="Full comparison" className="h-[86vh]">
+      <Sheet open={fullDiff && !!diff} onClose={() => setFullDiff(false)} width={1180} label={tr('fullComparison')} className="h-[86vh]">
         <SheetHeader
           icon={<Pencil size={17} />}
           title={name}
-          description={selected ? `Version from ${format(new Date(selected.createdAt), "MMMM d 'at' HH:mm:ss")} compared with the file now` : null}
+          description={selected ? tr('comparisonTitle', format(new Date(selected.createdAt), "MMMM d 'at' HH:mm:ss")) : null}
           onClose={() => setFullDiff(false)}
         />
         <div className="flex-1 min-h-0 px-6 pb-6 pt-3">

@@ -1,3 +1,4 @@
+import { tr, count } from '@/lib/i18n';
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { Binary, Search, X, ChevronUp, ChevronDown, FileWarning, Equal, ChevronsUpDown } from 'lucide-react';
 import type { DiffLine, DiffResult } from '@/lib/types';
@@ -135,10 +136,10 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
     return (
       <div className={`${shell} flex flex-col items-center justify-center gap-2 px-6 py-10 text-center`}>
         <Binary size={22} className="text-faint" />
-        <p className="text-sm text-muted-foreground">This file isn't text, so there's no line-by-line comparison.</p>
+        <p className="text-sm text-muted-foreground">{tr('thisFileIsnTTextSo')}</p>
         {sizeBefore != null && sizeAfter != null && (
           <p className="text-xs text-faint tabular-nums">
-            {fmtSize(sizeBefore)} now, {fmtSize(sizeAfter)} in this version
+            {fmtSize(sizeBefore)} {tr('now')} {fmtSize(sizeAfter)} {tr('inThisVersion')}
           </p>
         )}
       </div>
@@ -148,7 +149,7 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
     return (
       <div className={`${shell} flex flex-col items-center justify-center gap-2 px-6 py-10 text-center`}>
         <FileWarning size={22} className="text-faint" />
-        <p className="text-sm text-muted-foreground">This file is too large to compare here (over 512 KB). You can still restore it.</p>
+        <p className="text-sm text-muted-foreground">{tr('tooLargeToCompare')}</p>
       </div>
     );
   }
@@ -157,7 +158,7 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
     return (
       <div className={`${shell} flex flex-col items-center justify-center gap-2 px-6 py-10 text-center`}>
         <Equal size={22} className="text-faint" />
-        <p className="text-sm text-muted-foreground">{emptyLabel ?? 'This version is the same as the file on disk.'}</p>
+        <p className="text-sm text-muted-foreground">{emptyLabel ?? tr('unchangedVersion')}</p>
       </div>
     );
   }
@@ -170,27 +171,27 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
     <div className={`${shell} flex flex-col overflow-hidden`}>
       <div className="flex items-center gap-3 h-9 px-3 shrink-0 border-b border-[hsl(var(--line))]">
         {allEqual ? (
-          <span className="text-xs text-muted-foreground">{emptyLabel ?? 'Same as the file on disk'}</span>
+          <span className="text-xs text-muted-foreground">{emptyLabel ?? tr('sameAsTheFileOnDisk')}</span>
         ) : (
           <>
             <span className="text-xs font-medium tabular-nums text-positive">+{added}</span>
             <span className="text-xs font-medium tabular-nums text-negative">−{removed}</span>
-            <span className="text-2xs text-faint">lines</span>
+            <span className="text-2xs text-faint">{tr(added + removed === 1 ? 'line' : 'lines')}</span>
           </>
         )}
         <div className="flex-1" />
         {hasFolds && !findOpen && (
           <button onClick={() => setShowAll(true)} className="press inline-flex items-center gap-1 h-6 px-2 rounded-[calc(6px*var(--rs))] text-2xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06]">
-            <ChevronsUpDown size={11} />Show whole file
+            <ChevronsUpDown size={11} />{tr('showWholeFile')}
           </button>
         )}
         {!findOpen ? (
           <button
             onClick={() => setFindOpen(true)}
             className="press inline-flex items-center gap-1 h-6 px-2 rounded-[calc(6px*var(--rs))] text-2xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06]"
-            data-tip="Find in this comparison"
+            data-tip={tr('findTip')}
           >
-            <Search size={11} />Find
+            <Search size={11} />{tr('find')}
           </button>
         ) : (
           <div className="flex items-center gap-1 animate-fade-in">
@@ -204,21 +205,21 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
                   if (e.key === 'Enter') step(e.shiftKey ? -1 : 1);
                   if (e.key === 'Escape') { e.stopPropagation(); setFindOpen(false); setQuery(''); }
                 }}
-                placeholder="Find"
+                placeholder={tr('find')}
                 className="bg-transparent text-xs w-32 outline-none placeholder:text-faint"
               />
               <button
                 onClick={() => setUseRegex((v) => !v)}
                 className={`text-2xs font-mono px-1 rounded-[calc(4px*var(--rs))] ${useRegex ? 'bg-primary/20 text-primary' : 'text-faint hover:text-foreground'}`}
-                data-tip="Regular expression"
+                data-tip={tr('regex')}
               >.*</button>
             </div>
             <span className="text-2xs text-faint tabular-nums w-10 text-center">
               {query ? (matchingLines.length ? `${clampedIdx + 1}/${matchingLines.length}` : '0') : ''}
             </span>
-            <button onClick={() => step(-1)} disabled={!matchingLines.length} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label="Previous match"><ChevronUp size={13} /></button>
-            <button onClick={() => step(1)} disabled={!matchingLines.length} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label="Next match"><ChevronDown size={13} /></button>
-            <button onClick={() => { setFindOpen(false); setQuery(''); }} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground" aria-label="Close find"><X size={12} /></button>
+            <button onClick={() => step(-1)} disabled={!matchingLines.length} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={tr('previousMatch')}><ChevronUp size={13} /></button>
+            <button onClick={() => step(1)} disabled={!matchingLines.length} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={tr('nextMatch')}><ChevronDown size={13} /></button>
+            <button onClick={() => { setFindOpen(false); setQuery(''); }} className="w-6 h-6 grid place-items-center rounded-[calc(6px*var(--rs))] text-muted-foreground hover:text-foreground" aria-label={tr('closeFind')}><X size={12} /></button>
           </div>
         )}
       </div>
@@ -237,7 +238,7 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
                                    border-y border-[hsl(var(--line))]"
                       >
                         <ChevronsUpDown size={11} />
-                        {row.end - row.start} unchanged lines
+                        {count('unchangedLines', row.end - row.start)}
                       </button>
                     </td>
                   </tr>
@@ -266,7 +267,7 @@ export function DiffViewer({ diff, maxLines = 5000, sizeBefore, sizeAfter, fill,
           </tbody>
         </table>
         {diff.lines.length > maxLines && (
-          <p className="text-2xs text-faint px-4 py-2 font-sans">{(diff.lines.length - maxLines).toLocaleString()} more lines not shown.</p>
+          <p className="text-2xs text-faint px-4 py-2 font-sans">{count('hiddenLines', diff.lines.length - maxLines)}</p>
         )}
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { tr, locale } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { onScanProgress } from '@/lib/events';
 import type { ScanProgressPayload } from '@/lib/types';
@@ -38,13 +39,13 @@ export function ScanProgress({ folderId }: { folderId: number }) {
     <div className="shrink-0 flex items-center gap-3 px-6 pb-3 animate-fade-in" role="status">
       {done ? <span className="w-3.5 h-3.5 rounded-full bg-positive/20 grid place-items-center"><span className="w-1.5 h-1.5 rounded-full bg-positive" /></span> : <Spinner size={14} className="text-primary" />}
       <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {done ? 'First versions saved' : 'Saving first versions'}
+        {done ? tr('firstVersionsSaved') : tr('savingFirstVersions')}
       </span>
       <div className="flex-1 h-1 rounded-full bg-foreground/[0.07] overflow-hidden">
         <div ref={barRef} className="h-full w-full origin-left rounded-full bg-primary" style={{ transform: 'scaleX(0)' }} />
       </div>
       <span className="text-xs text-faint tabular-nums whitespace-nowrap">
-        {progress.scanned.toLocaleString()} of {progress.total.toLocaleString()}
+        {progress.scanned.toLocaleString(locale)} {tr('of')} {progress.total.toLocaleString(locale)}
       </span>
     </div>
   );

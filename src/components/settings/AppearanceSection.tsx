@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { Check, Moon, Sun, MonitorSmartphone, RotateCcw } from 'lucide-react';
 import { Group, Row } from './Group';
 import { Segmented } from '../ui/Segmented';
@@ -29,7 +30,7 @@ function MiniWindow({ palette, theme, accent, radius }: { palette: string; theme
 
 function ModeCard({ mode, active, onPick, palette, accent, radius }: { mode: Mode; active: boolean; onPick: (e: React.MouseEvent) => void; palette: string; accent: string; radius: number }) {
   const Icon = mode === 'dark' ? Moon : mode === 'light' ? Sun : MonitorSmartphone;
-  const label = mode === 'dark' ? 'Dark' : mode === 'light' ? 'Light' : 'Match system';
+  const label = mode === 'dark' ? tr('dark') : mode === 'light' ? tr('light') : tr('matchSystem');
   return (
     <button
       onClick={onPick}
@@ -65,7 +66,7 @@ export function AppearanceSection() {
 
   return (
     <>
-      <Group title="Mode">
+      <Group title={tr('mode')}>
         <div className="p-3 grid grid-cols-3 gap-3">
           {(['dark', 'light', 'system'] as Mode[]).map((m) => (
             <ModeCard key={m} mode={m} active={a.mode === m} onPick={(e) => a.mode !== m && set({ mode: m }, at(e))} palette={a.palette} accent={a.accent} radius={a.radius} />
@@ -73,7 +74,7 @@ export function AppearanceSection() {
         </div>
       </Group>
 
-      <Group title="Theme" description="Each theme tints the surfaces in both dark and light mode.">
+      <Group title={tr('theme')} description={tr('themeHint')}>
         <div className="p-3 grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3">
           {PALETTES.map((p) => {
             const on = a.palette === p.id;
@@ -96,7 +97,7 @@ export function AppearanceSection() {
         </div>
       </Group>
 
-      <Group title="Accent color" description="Used for selections, buttons and highlights.">
+      <Group title={tr('accentColor')} description={tr('usedForSelectionsButtonsAndHighlights')}>
         <div className="px-4 py-4 flex flex-wrap items-center gap-2.5">
           {ACCENTS.map((c) => {
             const on = a.accent === c.id;
@@ -120,42 +121,42 @@ export function AppearanceSection() {
         </div>
       </Group>
 
-      <Group title="Folder icons">
+      <Group title={tr('folderIcons')}>
         <Row
-          label="Color of folder icons"
-          description="Use the accent color for every folder, or the color picked in each folder's own settings."
+          label={tr('colorOfFolderIcons')}
+          description={tr('folderColorHint')}
         >
           <Segmented<FolderIconColors>
             value={a.folderIcons}
             onChange={(folderIcons) => set({ folderIcons })}
-            ariaLabel="Color of folder icons"
-            options={[{ value: 'own', label: 'Each its own' }, { value: 'accent', label: 'Accent color' }]}
+            ariaLabel={tr('colorOfFolderIcons')}
+            options={[{ value: 'own', label: tr('eachItsOwn') }, { value: 'accent', label: tr('accentColor') }]}
           />
         </Row>
       </Group>
 
-      <Group title="Corners" description="How round buttons, cards, menus and dialogs are.">
+      <Group title={tr('corners')} description={tr('cornersHint')}>
         <div className="px-4 py-4 flex items-center gap-5">
           <Segmented<string>
             value={String(a.radius)}
             onChange={(v) => set({ radius: Number(v) })}
-            ariaLabel="Corners"
+            ariaLabel={tr('corners')}
             options={RADII.map((r) => ({ value: String(r.value), label: r.label }))}
           />
           <div className="flex items-center gap-2" aria-hidden>
-            <span className="h-8 px-3 grid place-items-center text-xs font-medium bg-primary text-primary-foreground rounded-[calc(9px*var(--rs))] transition-[border-radius] duration-300">Button</span>
+            <span className="h-8 px-3 grid place-items-center text-xs font-medium bg-primary text-primary-foreground rounded-[calc(9px*var(--rs))] transition-[border-radius] duration-300">{tr('button')}</span>
             <span className="w-14 h-8 bg-foreground/[0.07] shadow-[inset_0_0_0_1px_hsl(var(--line-strong))] rounded-[calc(12px*var(--rs))] transition-[border-radius] duration-300" />
           </div>
         </div>
       </Group>
 
-      <Group title="Comparisons">
+      <Group title={tr('comparisons')}>
         <Row
-          label="Always show the whole file"
-          description="Show every line of a version, also when nothing changed, instead of only the changes. You can also switch this next to each comparison."
+          label={tr('alwaysShowTheWholeFile')}
+          description={tr('comparisonHint')}
           htmlFor="whole"
         >
-          <Switch id="whole" checked={whole} onChange={setWhole} label="Always show the whole file" />
+          <Switch id="whole" checked={whole} onChange={setWhole} label={tr('alwaysShowTheWholeFile')} />
         </Row>
       </Group>
 
@@ -167,7 +168,7 @@ export function AppearanceSection() {
           onClick={(e) => set({ ...DEFAULT_APPEARANCE, mode: a.mode }, at(e))}
           disabled={a.palette === DEFAULT_APPEARANCE.palette && a.accent === DEFAULT_APPEARANCE.accent && a.radius === DEFAULT_APPEARANCE.radius && a.folderIcons === DEFAULT_APPEARANCE.folderIcons}
         >
-          Reset theme, colors and corners
+          {tr('resetThemeColorsAndCorners')}
         </Button>
       </div>
     </>

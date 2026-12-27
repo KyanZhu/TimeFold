@@ -1,3 +1,4 @@
+import { tr, locale } from '@/lib/i18n';
 import { useState, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
@@ -85,22 +86,22 @@ export function CommandPalette({ open, onClose, onShowShortcuts, onToggleSidebar
         },
       ]),
       ...(folders ?? []).map((f) => ({
-        id: `recover-${f.id}`, group: 'Actions' as const, label: `Recover files from ${f.displayName}`,
+        id: `recover-${f.id}`, group: 'Actions' as const, label: tr('recoverFilesFrom', f.displayName),
         icon: <History size={15} />, keywords: 'restore export', action: go(`/folder/${f.id}/recover`),
       })),
-      { id: 'add', group: 'Actions', label: 'Add a folder to watch', icon: <Plus size={15} />, keywords: 'new watch', action: () => { onClose(); startAddFolder(); } },
+      { id: 'add', group: 'Actions', label: tr('addAFolderToWatch'), icon: <Plus size={15} />, keywords: 'new watch', action: () => { onClose(); startAddFolder(); } },
       {
-        id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Switch to light appearance' : 'Switch to dark appearance',
+        id: 'theme', group: 'Actions', label: theme === 'dark' ? tr('switchToLightAppearance') : tr('switchToDarkAppearance'),
         icon: theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />, keywords: 'theme dark light mode',
         action: () => { onClose(); setTimeout(() => setTheme(theme === 'dark' ? 'light' : 'dark'), 180); },
       },
-      { id: 'sidebar', group: 'Actions', label: 'Show or hide the sidebar', icon: <PanelLeft size={15} />, keywords: 'collapse expand', action: () => { onToggleSidebar(); onClose(); } },
-      { id: 'shortcuts', group: 'Actions', label: 'Keyboard shortcuts', icon: <Keyboard size={15} />, keywords: 'keys help', action: () => { onClose(); onShowShortcuts(); } },
-      { id: 'overview', group: 'Go to', label: 'Overview', icon: <LayoutGrid size={15} />, keywords: 'home folders', action: go('/') },
-      { id: 'settings', group: 'Go to', label: 'Settings', icon: <Settings size={15} />, keywords: 'preferences options', action: go('/settings') },
-      { id: 'about', group: 'Go to', label: 'About', icon: <Info size={15} />, keywords: 'version', action: go('/about') },
+      { id: 'sidebar', group: 'Actions', label: tr('showOrHideTheSidebar'), icon: <PanelLeft size={15} />, keywords: 'collapse expand', action: () => { onToggleSidebar(); onClose(); } },
+      { id: 'shortcuts', group: 'Actions', label: tr('keyboardShortcuts'), icon: <Keyboard size={15} />, keywords: 'keys help', action: () => { onClose(); onShowShortcuts(); } },
+      { id: 'overview', group: 'Go to', label: tr('overview'), icon: <LayoutGrid size={15} />, keywords: 'home folders', action: go('/') },
+      { id: 'settings', group: 'Go to', label: tr('settings'), icon: <Settings size={15} />, keywords: 'preferences options', action: go('/settings') },
+      { id: 'about', group: 'Go to', label: tr('about'), icon: <Info size={15} />, keywords: 'version', action: go('/about') },
     ];
-  }, [folders, navigate, onClose, startAddFolder, onShowShortcuts, onToggleSidebar, open]);
+  }, [folders, navigate, onClose, startAddFolder, onShowShortcuts, onToggleSidebar, open, locale]);
 
   const filtered = useMemo(() => {
     if (!q) return commands;
@@ -131,7 +132,7 @@ export function CommandPalette({ open, onClose, onShowShortcuts, onToggleSidebar
 
   let lastGroup = '';
   return (
-    <Sheet open={open} onClose={onClose} width={580} align="top" label="Search">
+    <Sheet open={open} onClose={onClose} width={580} align="top" label={tr('search')}>
       <div onKeyDown={onKeyDown} className="flex flex-col min-h-0">
         <div className="flex items-center gap-3 px-5 h-14 shrink-0 border-b border-[hsl(var(--line))]">
           <Search size={17} className="text-muted-foreground shrink-0" />
@@ -140,9 +141,9 @@ export function CommandPalette({ open, onClose, onShowShortcuts, onToggleSidebar
             type="text"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
-            placeholder="Search files, folders and actions"
+            placeholder={tr('searchFilesFoldersAndActions')}
             className="flex-1 bg-transparent text-md outline-none placeholder:text-faint"
-            aria-label="Search files, folders and actions"
+            aria-label={tr('searchFilesFoldersAndActions')}
           />
           <kbd className="text-2xs text-faint px-1.5 h-5 grid place-items-center rounded-[calc(5px*var(--rs))] bg-foreground/[0.06]">Esc</kbd>
         </div>
@@ -150,14 +151,14 @@ export function CommandPalette({ open, onClose, onShowShortcuts, onToggleSidebar
         <div ref={listRef} className="relative max-h-[360px] overflow-y-auto p-2">
           <span ref={hiRef} aria-hidden className="absolute left-2 right-2 top-0 rounded-[calc(9px*var(--rs))] bg-foreground/[0.07] shadow-[inset_0_0_0_1px_hsl(var(--line))] invisible" />
           {filtered.length === 0 && (
-            <p className="text-sm text-muted-foreground text-center py-10">Nothing matches “{query}”</p>
+            <p className="text-sm text-muted-foreground text-center py-10">{tr('nothingMatches', query)}</p>
           )}
           {filtered.map((cmd, i) => {
             const header = cmd.group !== lastGroup ? cmd.group : null;
             lastGroup = cmd.group;
             return (
               <div key={cmd.id}>
-                {header && <p className="px-3 pt-2.5 pb-1 text-2xs font-medium text-faint">{header}</p>}
+                {header && <p className="px-3 pt-2.5 pb-1 text-2xs font-medium text-faint">{tr(({ Folders: 'folders', Files: 'files', Actions: 'actions', 'Go to': 'goTo' } as const)[header])}</p>}
                 <button
                   data-index={i}
                   onClick={cmd.action}

@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
@@ -21,14 +22,14 @@ export function WindowControls() {
 
   return (
     <div className="fixed top-2 right-2 z-50 h-8 flex rounded-tr-[calc(14px*var(--rs))] overflow-hidden">
-      <button className={btn} onClick={() => void win.minimize()} aria-label="Minimize" data-tip="Minimize" data-tip-side="bottom">
+      <button className={btn} onClick={() => void win.minimize()} aria-label={tr('minimize')} data-tip={tr('minimize')} data-tip-side="bottom">
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M0.5 5h9" stroke="currentColor" /></svg>
       </button>
       <button
         className={btn}
         onClick={() => void win.toggleMaximize()}
-        aria-label={maximized ? 'Restore' : 'Maximize'}
-        data-tip={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? tr('restoreWindow') : tr('maximize')}
+        data-tip={maximized ? tr('restoreWindow') : tr('maximize')}
         data-tip-side="bottom"
       >
         {maximized ? (
@@ -45,8 +46,8 @@ export function WindowControls() {
       <button
         className={`${btn} hover:!bg-[#e5484d] hover:!text-white active:!bg-[#c93c40]`}
         onClick={() => void win.close()}
-        aria-label="Close"
-        data-tip="Close"
+        aria-label={tr('close')}
+        data-tip={tr('close')}
         data-tip-side="bottom"
       >
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>

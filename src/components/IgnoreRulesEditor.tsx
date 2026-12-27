@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { X, Plus } from 'lucide-react';
 import { Button } from './ui/Button';
@@ -35,7 +36,7 @@ export function IgnoreRulesEditor({ globs, onChange }: Props) {
               {g}
               <button
                 onClick={() => onChange(globs.filter((x) => x !== g))}
-                aria-label={`Remove ${g}`}
+                aria-label={tr('remove', g)}
                 className="w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.1]"
               >
                 <X size={11} />
@@ -44,7 +45,7 @@ export function IgnoreRulesEditor({ globs, onChange }: Props) {
           ))}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No rules yet, so every file is kept.</p>
+        <p className="text-sm text-muted-foreground">{tr('emptyRulesHint')}</p>
       )}
 
       <div className="flex gap-2">
@@ -52,19 +53,19 @@ export function IgnoreRulesEditor({ globs, onChange }: Props) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
-          placeholder="node_modules/ or *.tmp"
+          placeholder={tr('nodeModulesOrTmp')}
           spellCheck={false}
-          aria-label="New rule"
+          aria-label={tr('newRule')}
           className="field font-mono text-xs"
         />
-        <Button icon={<Plus size={14} />} onClick={add} disabled={!input.trim()}>Add</Button>
+        <Button icon={<Plus size={14} />} onClick={add} disabled={!input.trim()}>{tr('add')}</Button>
       </div>
       <div className="text-xs text-faint leading-relaxed space-y-1">
         <p>
-          End a rule with <code className="font-mono text-muted-foreground">/</code> to skip a folder and everything in it, at any depth, like <code className="font-mono text-muted-foreground">Cache/</code>.
-          Start one with <code className="font-mono text-muted-foreground">!</code> to bring a file back, like <code className="font-mono text-muted-foreground">!important.log</code>.
+          {tr('endARuleWith')} <code className="font-mono text-muted-foreground">/</code> {tr('skipPatternHint')} <code className="font-mono text-muted-foreground">Cache/</code>.
+          {tr('startRule')} <code className="font-mono text-muted-foreground">!</code> {tr('toBringAFileBackLike')} <code className="font-mono text-muted-foreground">!important.log</code>.
         </p>
-        <p>ZFileTimeMachine's own data folder is always skipped, so it needs no rule.</p>
+        <p>{tr('appDataRuleHint')}</p>
       </div>
     </div>
   );

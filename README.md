@@ -12,7 +12,7 @@
 [![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri%202-24C8DB?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/Frontend-React%2018-61DAFB?logo=react)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Backend-Rust-CE422B?logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-0.3.1-3b82f6)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.2-3b82f6)](CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-555)](#platform-support)
 [![Download](https://img.shields.io/badge/Download-zsync.eu%2Fzftm-3b82f6)](https://zsync.eu/zftm/)
 
@@ -33,7 +33,11 @@ No cloud. No git. No command line. Just your files, safely versioned, on your ow
 
 ---
 
-## What's new in 0.3.1
+## What's new in 0.3.2
+
+- **Language settings.** Follow the system language or choose English or Simplified Chinese in Settings → General. Changes apply immediately and persist across restarts.
+
+### 0.3.1
 
 - **Safer restores.** The app checks the selected version before writing it. With “keep the current file first” enabled, it leaves the file untouched if it can't verify a recoverable copy of the current contents.
 

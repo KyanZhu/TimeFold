@@ -1,3 +1,4 @@
+import { tr, count, locale } from '@/lib/i18n';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
@@ -18,13 +19,13 @@ import type { ActivityEntry, Folder } from '@/lib/types';
 const SHOWN_ACTIONS = new Set(['snapshot_created', 'rewind', 'file_deleted']);
 
 function verb(action: string, reason: string | null) {
-  if (action === 'rewind') return 'Restored';
-  if (action === 'file_deleted') return 'Deleted';
-  if (reason === 'manual') return 'Saved by hand';
-  if (reason === 'pre-rewind') return 'Kept before a restore';
-  if (reason === 'interval') return 'Saved on schedule';
-  if (reason === 'initial') return 'First version';
-  return 'Saved';
+  if (action === 'rewind') return tr('restored');
+  if (action === 'file_deleted') return tr('deleted');
+  if (reason === 'manual') return tr('savedByHand');
+  if (reason === 'pre-rewind') return tr('keptBeforeARestore');
+  if (reason === 'interval') return tr('savedOnSchedule');
+  if (reason === 'initial') return tr('firstVersion');
+  return tr('saved');
 }
 
 function EmptyState() {
@@ -39,7 +40,7 @@ function EmptyState() {
           </div>
         </div>
         <SplitText
-          text="Every version of your files, kept."
+          text={tr('everyVersionOfYourFilesKept')}
           tag="h1"
           className="text-3xl font-semibold tracking-tight text-foreground"
           splitType="words"
@@ -49,14 +50,13 @@ function EmptyState() {
           duration={0.9}
         />
         <p className="text-base text-muted-foreground mt-4 leading-relaxed max-w-[440px] animate-fade-in [text-wrap:balance]" style={{ animationDelay: '0.45s' }}>
-          Pick a folder. Each time a file in it is saved, ZFileTimeMachine keeps a copy on this computer,
-          so you can go back to any earlier version.
+          {tr('overviewDescription')}
         </p>
         <div className="flex flex-col items-center gap-3 mt-8 animate-fade-in" style={{ animationDelay: '0.6s' }}>
           <Button variant="primary" size="lg" icon={<FolderPlus size={16} />} onClick={startAddFolder} loading={isAdding}>
-            Choose a folder
+            {tr('chooseAFolder')}
           </Button>
-          <span className="text-xs text-faint">or drop one anywhere on this window</span>
+          <span className="text-xs text-faint">{tr('orDropOneAnywhereOnThis')}</span>
         </div>
       </div>
     </div>
@@ -82,7 +82,7 @@ function RecentChanges({ folders, activity }: { folders: Folder[]; activity: (Ac
 
   return (
     <section>
-      <h2 className="text-md font-semibold mb-3">Recent changes</h2>
+      <h2 className="text-md font-semibold mb-3">{tr('recentChanges')}</h2>
       <div className="rounded-xl bg-card shadow-card overflow-hidden">
         {!loaded && (
           <div className="p-2">
@@ -97,7 +97,7 @@ function RecentChanges({ folders, activity }: { folders: Folder[]; activity: (Ac
           </div>
         )}
         {loaded && items.length === 0 && (
-          <p className="text-sm text-muted-foreground px-4 py-8 text-center">Nothing changed yet. Edit a file in a watched folder and it shows up here.</p>
+          <p className="text-sm text-muted-foreground px-4 py-8 text-center">{tr('recentChangesHint')}</p>
         )}
         <div ref={listRef} className="p-1.5">
           {loaded && items.map((e) => {
@@ -125,7 +125,7 @@ function RecentChanges({ folders, activity }: { folders: Folder[]; activity: (Ac
                   {Glyph && <Glyph size={11} className={e.action === 'file_deleted' ? 'text-negative' : 'text-primary'} />}
                   <span className="truncate">{verb(e.action, e.reason)}</span>
                 </span>
-                <time className="w-[112px] text-right text-xs text-faint shrink-0 tabular-nums whitespace-nowrap" title={new Date(e.timestamp).toLocaleString()}>
+                <time className="w-[112px] text-right text-xs text-faint shrink-0 tabular-nums whitespace-nowrap" title={new Date(e.timestamp).toLocaleString(locale)}>
                   {ago(e.timestamp)}
                 </time>
                 <ArrowRight size={13} className="text-faint opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-[opacity,transform] duration-300 ease-zftm shrink-0" />
@@ -174,18 +174,18 @@ export function Overview() {
     <div className="flex-1 flex flex-col min-w-0">
       <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 px-8 pt-10 pb-6">
         <div data-tauri-drag-region className="flex-1 min-w-0">
-          <h1 data-tauri-drag-region className="text-2xl font-semibold tracking-tight">Overview</h1>
+          <h1 data-tauri-drag-region className="text-2xl font-semibold tracking-tight">{tr('overview')}</h1>
           <p data-tauri-drag-region className="text-sm text-muted-foreground mt-1.5">
             {isLoading ? <span className="skeleton inline-block w-48 h-3.5 align-middle" /> : (
               <>
-                {watching} {watching === 1 ? 'folder' : 'folders'} watching{paused > 0 && <>, {paused} paused</>}.
-                {totalVersions != null && <span className="text-faint"> {totalVersions.toLocaleString()} versions kept.</span>}
+                {count('watchCount', watching)}{paused > 0 && tr('pauseCount', paused)}
+                {totalVersions != null && <span className="text-faint"> · {tr('versionsTotal', count('versionCount', totalVersions))}</span>}
               </>
             )}
           </p>
         </div>
         <Button variant="primary" icon={<FolderPlus size={15} />} onClick={startAddFolder} loading={isAdding}>
-          Add folder
+          {tr('addFolder')}
         </Button>
       </header>
 

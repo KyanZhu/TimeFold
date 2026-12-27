@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/lib/i18n';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -100,7 +101,7 @@ function RouteStage() {
 
   return (
     <div ref={ref} className="flex-1 min-w-0 min-h-0 flex">
-      <ErrorBoundary label="This page" key={key}>
+      <ErrorBoundary label={tr('thisPage')} key={key}>
         <Routes location={location}>
           <Route path="/" element={<Overview />} />
           <Route path="/folder/:id" element={<FolderDetail />} />
@@ -119,16 +120,17 @@ function MacOsNotice({ onDismiss }: { onDismiss: () => void }) {
     <div className="flex items-center gap-3 mx-3 mt-3 px-3.5 py-2.5 rounded-lg bg-caution/[0.08] shadow-[inset_0_0_0_1px_hsl(var(--caution)/0.2)] text-sm shrink-0">
       <TriangleAlert size={14} className="shrink-0 text-caution" />
       <span className="flex-1 text-foreground/85">
-        The macOS version hasn't been fully tested yet. If something looks or works wrong, please report it on GitHub.
+        {tr('macTestingNotice')}
       </span>
       <button onClick={onDismiss} className="press text-xs font-medium text-muted-foreground hover:text-foreground px-2 h-6 rounded-md hover:bg-foreground/[0.06]">
-        Dismiss
+        {tr('dismiss')}
       </button>
     </div>
   );
 }
 
 function AppShell() {
+  useLanguage();
   useLiveEvents();
   const { seen, complete, resetGuide } = useOnboarding();
   const [showShortcuts, setShowShortcuts] = useState(false);

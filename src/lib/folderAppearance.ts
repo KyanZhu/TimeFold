@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import type { CSSProperties } from 'react';
 import { accentTokens, hexToHsl } from './appearance';
 
@@ -10,15 +11,15 @@ export interface ColorDef {
 export const ACCENT_COLOR = 'accent';
 
 export const FOLDER_COLORS: ColorDef[] = [
-  { id: 'blue', label: 'Blue', hex: '#60a5fa' },
-  { id: 'violet', label: 'Violet', hex: '#a78bfa' },
-  { id: 'rose', label: 'Rose', hex: '#fb7185' },
-  { id: 'amber', label: 'Amber', hex: '#fbbf24' },
-  { id: 'emerald', label: 'Emerald', hex: '#34d399' },
-  { id: 'cyan', label: 'Cyan', hex: '#22d3ee' },
-  { id: 'orange', label: 'Orange', hex: '#fb923c' },
-  { id: 'pink', label: 'Pink', hex: '#f472b6' },
-  { id: 'slate', label: 'Slate', hex: '#94a3b8' },
+  { id: 'blue', get label() { return tr('blue'); }, hex: '#60a5fa' },
+  { id: 'violet', get label() { return tr('violet'); }, hex: '#a78bfa' },
+  { id: 'rose', get label() { return tr('rose'); }, hex: '#fb7185' },
+  { id: 'amber', get label() { return tr('amber'); }, hex: '#fbbf24' },
+  { id: 'emerald', get label() { return tr('emerald'); }, hex: '#34d399' },
+  { id: 'cyan', get label() { return tr('cyan'); }, hex: '#22d3ee' },
+  { id: 'orange', get label() { return tr('orange'); }, hex: '#fb923c' },
+  { id: 'pink', get label() { return tr('pink'); }, hex: '#f472b6' },
+  { id: 'slate', get label() { return tr('slate'); }, hex: '#94a3b8' },
 ];
 
 export function folderHex(color?: string | null): string | null {

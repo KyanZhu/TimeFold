@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Pin } from 'lucide-react';
 import type { FileEntry } from '@/lib/types';
@@ -111,7 +112,7 @@ function NodeRow(props: NodeRowProps) {
         <TristateCheckbox
           state={checkState}
           onToggle={() => isDir ? onToggleDir(node.path) : onToggleFile(node.path)}
-          label={`Select ${node.name}`}
+          label={tr('select', node.name)}
         />
         {isDir ? (
           <>
@@ -127,8 +128,8 @@ function NodeRow(props: NodeRowProps) {
         {node.file && (
           <span className="flex items-center gap-2 shrink-0">
             {isPinned && (
-              <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-[calc(5px*var(--rs))] bg-primary/12 text-primary text-2xs font-medium" data-tip="This file uses the version you picked">
-                <Pin size={10} />Pinned
+              <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-[calc(5px*var(--rs))] bg-primary/12 text-primary text-2xs font-medium" data-tip={tr('pinnedTip')}>
+                <Pin size={10} />{tr('pinned')}
               </span>
             )}
             <span className="text-2xs tabular-nums text-faint">{node.file.snapshotCount > 0 ? node.file.snapshotCount : ''}</span>
@@ -172,13 +173,13 @@ export function RecoverTree({ files, selected, onToggleFile, onToggleDir, filter
   if (tree.children.length === 0) {
     return (
       <p className="text-sm text-muted-foreground text-center py-10">
-        {filter ? <>No files match “{filter}”.</> : 'There are no files in this folder yet.'}
+        {filter ? <>{tr('noFilesMatch', filter)}</> : tr('emptyRecovery')}
       </p>
     );
   }
 
   return (
-    <div role="tree" aria-label="Files to recover" aria-multiselectable>
+    <div role="tree" aria-label={tr('filesToRecover')} aria-multiselectable>
       {tree.children.map((node) => (
         <NodeRow key={node.path} node={node} depth={0}
           selected={selected} expanded={expanded} dirIdx={dirIdx}

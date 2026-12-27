@@ -1,3 +1,5 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr } from '@/lib/i18n';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FolderPlus, Eye, History, RotateCcw, Check, X, ArrowRight, FolderCheck } from 'lucide-react';
@@ -25,7 +27,7 @@ const STEPS: Step[] = ['welcome', 'intro', 'add-folder', 'ignore', 'done'];
 function Progress({ step }: { step: Step }) {
   const idx = STEPS.indexOf(step);
   return (
-    <div className="flex items-center gap-1.5" aria-label={`Step ${idx + 1} of ${STEPS.length}`}>
+    <div className="flex items-center gap-1.5" aria-label={tr('stepOf', idx + 1, STEPS.length)}>
       {STEPS.map((s, i) => (
         <span
           key={s}
@@ -74,7 +76,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
       const path = await pickFolder();
       if (path) { setPickedPath(path); setGlobs(DEFAULT_GLOBS); }
     } catch (e) {
-      toast('error', `Could not open the folder picker: ${String(e)}`);
+      toast('error', tr('couldNotOpenTheFolderPicker', diagnostic(e)));
     } finally {
       setPicking(false);
     }
@@ -84,7 +86,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
     if (!pickedPath) { setStep('done'); return; }
     addFolder.mutate({ path: pickedPath, config: { ...DEFAULT_CONFIG, ignore_globs: globs } }, {
       onSuccess: (folder) => { setAddedFolder(folder); setStep('done'); },
-      onError: (e) => toast('error', String(e)),
+      onError: (e) => toast('error', diagnostic(e)),
     });
   }
 
@@ -96,13 +98,13 @@ export function OnboardingModal({ open, onComplete }: Props) {
   const busy = picking || addFolder.isPending;
 
   return (
-    <Sheet open={open} onClose={onComplete} width={620} label="Welcome to ZFileTimeMachine" dismissible={!busy}>
+    <Sheet open={open} onClose={onComplete} width={620} label={tr('welcomeToZFileTimeMachine')} dismissible={!busy}>
       <div ref={frameRef} className="overflow-hidden">
         <div ref={innerRef} className="px-8 pt-7 pb-7">
           {step !== 'welcome' && (
             <div className="flex items-center justify-between mb-6">
               <Progress step={step} />
-              <button onClick={onComplete} aria-label="Skip the guide" data-tip="Skip the guide"
+              <button onClick={onComplete} aria-label={tr('skipTheGuide')} data-tip={tr('skipTheGuide')}
                 className="press w-7 h-7 -mr-2 rounded-full grid place-items-center text-faint hover:text-foreground hover:bg-foreground/[0.07]">
                 <X size={14} />
               </button>
@@ -116,7 +118,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 <img src={logoUrl} alt="" draggable={false} className="relative w-20 h-20 drop-shadow-[0_10px_18px_hsl(var(--shadow)/0.45)]" />
               </div>
               <SplitText
-                text="Welcome to ZFileTimeMachine"
+                text={tr('welcomeToZFileTimeMachine')}
                 tag="h1"
                 className="text-2xl font-semibold tracking-tight"
                 splitType="words"
@@ -126,28 +128,28 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 duration={0.8}
               />
               <p className="text-base text-muted-foreground mt-3 leading-relaxed max-w-[380px] mx-auto [text-wrap:balance]">
-                Every time a file in a folder you choose is saved, a copy is kept on this computer. You can go back to any of them.
+                {tr('everyTimeAFileInA')}
               </p>
               <div className="mt-8 flex flex-col gap-2">
                 <Button variant="primary" size="lg" onClick={() => setStep('intro')} trailing={<ArrowRight size={15} />} data-autofocus>
-                  Show me how it works
+                  {tr('showMeHowItWorks')}
                 </Button>
                 <Button variant="ghost" size="lg" onClick={onComplete}>
-                  Skip, I'll find my way
+                  {tr('skipILlFindMyWay')}
                 </Button>
               </div>
-              <p className="text-xs text-faint mt-4">You can replay this guide from Settings.</p>
+              <p className="text-xs text-faint mt-4">{tr('replayHint')}</p>
             </div>
           )}
 
           {step === 'intro' && (
             <div>
-              <h2 className="text-xl font-semibold">Three things to know</h2>
+              <h2 className="text-xl font-semibold">{tr('threeThingsToKnow')}</h2>
               <div className="mt-5 space-y-1">
                 {[
-                  { Icon: Eye, title: 'It watches folders you pick', desc: 'Nothing else on your computer is touched. It runs quietly in the background.' },
-                  { Icon: History, title: 'Every save becomes a version', desc: 'No button to press. Versions stay on this computer, never in a cloud.' },
-                  { Icon: RotateCcw, title: 'Any version comes back in one click', desc: 'Open a file, pick the version you want, and restore it. Your current file is kept first.' },
+                  { Icon: Eye, title: tr('itWatchesFoldersYouPick'), desc: tr('backgroundHint') },
+                  { Icon: History, title: tr('everySaveBecomesAVersion'), desc: tr('localOnlyHint') },
+                  { Icon: RotateCcw, title: tr('oneClickRestore'), desc: tr('restoreGuide') },
                 ].map(({ Icon, title, desc }) => (
                   <div key={title} className="flex gap-4 py-3">
                     <div className="w-10 h-10 rounded-[calc(11px*var(--rs))] bg-foreground/[0.055] shadow-[inset_0_0_0_1px_hsl(var(--line))] grid place-items-center shrink-0 text-foreground/80">
@@ -161,17 +163,17 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 ))}
               </div>
               <div className="mt-6 flex justify-between">
-                <Button variant="ghost" onClick={() => setStep('welcome')}>Back</Button>
-                <Button variant="primary" onClick={() => setStep('add-folder')} trailing={<ArrowRight size={14} />} data-autofocus>Set it up</Button>
+                <Button variant="ghost" onClick={() => setStep('welcome')}>{tr('back')}</Button>
+                <Button variant="primary" onClick={() => setStep('add-folder')} trailing={<ArrowRight size={14} />} data-autofocus>{tr('setItUp')}</Button>
               </div>
             </div>
           )}
 
           {step === 'add-folder' && (
             <div>
-              <h2 className="text-xl font-semibold">Pick your first folder</h2>
+              <h2 className="text-xl font-semibold">{tr('pickYourFirstFolder')}</h2>
               <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                A project, your writing, or config files work well. Start with something specific rather than your whole home folder.
+                {tr('chooseFolderHint')}
               </p>
               {!pickedPath ? (
                 <button
@@ -184,7 +186,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                   <span className="w-12 h-12 rounded-[calc(14px*var(--rs))] bg-surface-raised shadow-card grid place-items-center text-muted-foreground group-hover:text-primary transition-colors">
                     <FolderPlus size={22} />
                   </span>
-                  <span className="text-sm font-medium">Choose a folder</span>
+                  <span className="text-sm font-medium">{tr('chooseAFolder')}</span>
                 </button>
               ) : (
                 <div className="mt-5 flex items-center gap-3 p-3.5 rounded-xl bg-primary/[0.07] shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)]">
@@ -199,30 +201,30 @@ export function OnboardingModal({ open, onComplete }: Props) {
                     onClick={handlePickFolder}
                     className="press text-xs text-muted-foreground hover:text-foreground px-2 h-7 rounded-md hover:bg-foreground/[0.06]"
                   >
-                    Change
+                    {tr('change')}
                   </button>
                 </div>
               )}
               <div className="mt-6 flex justify-between">
-                <Button variant="ghost" onClick={() => (pickedPath ? setStep('intro') : setStep('done'))}>{pickedPath ? 'Back' : "I'll add one later"}</Button>
-                <Button variant="primary" onClick={() => setStep('ignore')} disabled={!pickedPath} trailing={<ArrowRight size={14} />}>Next</Button>
+                <Button variant="ghost" onClick={() => (pickedPath ? setStep('intro') : setStep('done'))}>{pickedPath ? tr('back') : tr('iLlAddOneLater')}</Button>
+                <Button variant="primary" onClick={() => setStep('ignore')} disabled={!pickedPath} trailing={<ArrowRight size={14} />}>{tr('next')}</Button>
               </div>
             </div>
           )}
 
           {step === 'ignore' && pickedPath && (
             <div>
-              <h2 className="text-xl font-semibold">Choose what to watch</h2>
+              <h2 className="text-xl font-semibold">{tr('chooseWhatToWatch')}</h2>
               <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                Untick folders and files you don't need versions of. Build folders change all the time, so skipping them keeps the history small and readable.
+                {tr('skipBuildFoldersHint')}
               </p>
               <div className="mt-5">
                 <FolderContentPicker root={pickedPath} globs={globs} onChange={setGlobs} height={250} />
               </div>
               <div className="mt-6 flex justify-between">
-                <Button variant="ghost" onClick={() => setStep('add-folder')} disabled={addFolder.isPending}>Back</Button>
+                <Button variant="ghost" onClick={() => setStep('add-folder')} disabled={addFolder.isPending}>{tr('back')}</Button>
                 <Button variant="primary" onClick={startWatching} loading={addFolder.isPending} icon={<Check size={14} />}>
-                  Start watching
+                  {tr('startWatching')}
                 </Button>
               </div>
             </div>
@@ -233,14 +235,14 @@ export function OnboardingModal({ open, onComplete }: Props) {
               <div className="w-16 h-16 mx-auto rounded-[calc(18px*var(--rs))] bg-positive/12 text-positive grid place-items-center mb-5 shadow-[inset_0_0_0_1px_hsl(var(--positive)/0.25)]">
                 <Check size={30} strokeWidth={2.2} />
               </div>
-              <h2 className="text-xl font-semibold">You're set</h2>
+              <h2 className="text-xl font-semibold">{tr('youReSet')}</h2>
               <p className="text-sm text-muted-foreground mt-2 leading-relaxed max-w-[360px] mx-auto">
                 {addedFolder
-                  ? `${addedFolder.displayName} is being watched. Change any file in it and its first version appears within a few seconds.`
-                  : 'Add a folder from the sidebar whenever you are ready.'}
+                  ? tr('watchingStarted', addedFolder.displayName)
+                  : tr('addAFolderFromTheSidebar')}
               </p>
               <Button variant="primary" size="lg" className="mt-7 w-full" onClick={finish} trailing={<ArrowRight size={15} />} data-autofocus>
-                {addedFolder ? `Open ${addedFolder.displayName}` : 'Start using ZFileTimeMachine'}
+                {addedFolder ? tr('open', addedFolder.displayName) : tr('startUsingZFileTimeMachine')}
               </Button>
             </div>
           )}

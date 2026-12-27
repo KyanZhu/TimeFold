@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useRef } from 'react';
 import { Pipette } from 'lucide-react';
 import { accentTokens } from '@/lib/appearance';
@@ -17,9 +18,9 @@ export function ColorWell({ value, fallback, onChange }: Props) {
     <>
       <button
         onClick={() => ref.current?.click()}
-        aria-label="Pick your own color"
+        aria-label={tr('pickYourOwnColor')}
         aria-pressed={!!value}
-        data-tip="Pick your own color"
+        data-tip={tr('pickYourOwnColor')}
         className={`press relative w-7 h-7 rounded-full grid place-items-center transition-[transform,box-shadow] duration-300 ease-zftm
                     ${value ? 'color-swatch shadow-[0_0_0_2px_hsl(var(--card)),0_0_0_4px_hsl(var(--foreground)/0.7)]' : 'hover:scale-110'}`}
         style={tokens ? ({ '--fd': tokens.dark, '--fl': tokens.light } as React.CSSProperties) : { background: RAINBOW }}

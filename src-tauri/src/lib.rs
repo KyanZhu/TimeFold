@@ -11,6 +11,7 @@ pub mod db;
 pub mod diff;
 pub mod error;
 pub mod events;
+mod language;
 pub mod rename;
 pub mod snapshot;
 pub mod store;
@@ -110,6 +111,7 @@ pub fn run() {
 
             let close_to_tray = Arc::new(Mutex::new(initial_close_to_tray));
 
+            let language = language::read(&conn).unwrap_or_default();
             let db = Arc::new(Mutex::new(conn));
             let cas = Arc::new(store::cas::CasStore::new(cas_dir));
             let supervisor = watcher::supervisor::Supervisor::new();
@@ -156,10 +158,12 @@ pub fn run() {
             });
 
 
-            let show_i = MenuItem::with_id(app, "show", "Open ZFileTimeMachine", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", language::text(&language, "trayOpen"), true, None::<&str>)?;
             let sep    = PredefinedMenuItem::separator(app)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit ZFileTimeMachine", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", language::text(&language, "trayQuit"), true, None::<&str>)?;
             let menu   = Menu::with_items(app, &[&show_i, &sep, &quit_i])?;
+
+            app.manage(language::TrayLabels { show: show_i, quit: quit_i });
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -266,6 +270,7 @@ pub fn run() {
             commands::recover::open_path,
             commands::rewind::preview_diff,
             commands::rewind::rewind_to,
+            language::sync_language,
             commands::settings::get_global_settings,
             commands::settings::update_global_settings,
             commands::notes::set_file_note,

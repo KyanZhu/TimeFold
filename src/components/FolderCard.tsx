@@ -1,3 +1,4 @@
+import { tr, count, locale } from '@/lib/i18n';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Trash2, FolderOpen, Settings2, Pause, Play, History } from 'lucide-react';
@@ -20,18 +21,18 @@ interface Props {
 
 export function triggerLabel(folder: Folder): string {
   const t = folder.config.trigger;
-  if (t.type === 'OnChange') return 'Every save';
-  if (t.type === 'Manual') return 'Only by hand';
-  if (t.type === 'Interval') return `Saves and every ${t.minutes} min`;
-  if (t.type === 'Hybrid') return `Saves and every ${t.interval_minutes} min`;
+  if (t.type === 'OnChange') return tr('everySave');
+  if (t.type === 'Manual') return tr('onlyByHand');
+  if (t.type === 'Interval') return tr('savesAndEveryMin', t.minutes);
+  if (t.type === 'Hybrid') return tr('savesAndEveryMin', t.interval_minutes);
   return '';
 }
 
 export function retentionLabel(folder: Folder): string {
   const r = folder.config.retention;
-  if (r.type === 'KeepLast') return `Last ${r.count} versions`;
-  if (r.type === 'TimeBased') return `${r.days} days of history`;
-  if (r.type === 'Hybrid') return `${r.days} days, up to ${r.count}`;
+  if (r.type === 'KeepLast') return tr('lastCount', count('versionCount', r.count));
+  if (r.type === 'TimeBased') return tr('historyDays', count('dayCount', r.days));
+  if (r.type === 'Hybrid') return tr('historyBoth', count('dayCount', r.days), count('versionCount', r.count));
   return '';
 }
 
@@ -59,7 +60,7 @@ function Sparkline({ activity }: { activity?: ActivityEntry[] }) {
   }, [activity == null]);
 
   return (
-    <div className="flex items-end gap-[3px] h-7" ref={ref} aria-label={`${total} recent versions over the last two weeks`} role="img">
+    <div className="flex items-end gap-[3px] h-7" ref={ref} aria-label={tr('recentCount', count('versionCount', total))} role="img">
       {bars.map((v, i) => (
         <span
           key={i}
@@ -88,8 +89,8 @@ export function FolderCard({ folder, files, activity }: Props) {
     setConfirmRemove(false);
     remove.mutate(folder.id, {
       onSuccess: () => {
-        toast('info', `Stopped watching ${folder.displayName}.`, {
-          action: { label: 'Undo', onClick: () => undelete.mutate(folder.id) },
+        toast('info', tr('stoppedWatching', folder.displayName), {
+          action: { label: tr('undo'), onClick: () => undelete.mutate(folder.id) },
           duration: 8000,
         });
       },
@@ -105,20 +106,20 @@ export function FolderCard({ folder, files, activity }: Props) {
       <div
         role="link"
         tabIndex={0}
-        aria-label={`Open ${folder.displayName}`}
+        aria-label={tr('open', folder.displayName)}
         onClick={openFolder}
         onKeyDown={(e) => e.key === 'Enter' && openFolder()}
         onContextMenu={(e) => open(e, [
-          { label: 'Open', icon: <FolderOpen size={14} />, onClick: openFolder },
-          { label: 'Recover files', icon: <History size={14} />, onClick: () => navigate(`/folder/${folder.id}/recover`) },
-          { label: 'Folder settings', icon: <Settings2 size={14} />, onClick: () => navigate(`/folder/${folder.id}/settings`) },
+          { label: tr('openLabel'), icon: <FolderOpen size={14} />, onClick: openFolder },
+          { label: tr('recoverFiles'), icon: <History size={14} />, onClick: () => navigate(`/folder/${folder.id}/recover`) },
+          { label: tr('folderSettings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/folder/${folder.id}/settings`) },
           {
-            label: isPaused ? 'Resume watching' : 'Pause watching',
+            label: isPaused ? tr('resumeWatching') : tr('pauseWatching'),
             icon: isPaused ? <Play size={14} /> : <Pause size={14} />,
             onClick: () => togglePause.mutate({ id: folder.id, paused: !isPaused }),
             separator: true,
           },
-          { label: 'Stop watching', icon: <Trash2 size={14} />, variant: 'destructive', onClick: () => setConfirmRemove(true) },
+          { label: tr('stopWatching'), icon: <Trash2 size={14} />, variant: 'destructive', onClick: () => setConfirmRemove(true) },
         ])}
         className={`group relative flex flex-col gap-4 p-4 rounded-xl bg-card shadow-card cursor-pointer
                     transition-[transform,box-shadow] duration-300 ease-zftm
@@ -139,7 +140,7 @@ export function FolderCard({ folder, files, activity }: Props) {
           <span className={`shrink-0 inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-2xs font-medium
                             ${isPaused ? 'bg-foreground/[0.06] text-muted-foreground' : 'bg-positive/10 text-positive'}`}>
             {isPaused ? <Pause size={10} /> : <span className="live-dot w-1.5 h-1.5 rounded-full bg-positive" />}
-            {isPaused ? 'Paused' : 'Watching'}
+            {isPaused ? tr('paused') : tr('watching')}
           </span>
         </div>
 
@@ -147,15 +148,15 @@ export function FolderCard({ folder, files, activity }: Props) {
           <div className="flex gap-6">
             <div>
               <p className="text-xl font-semibold tabular-nums leading-none text-foreground">
-                {versionCount != null ? versionCount.toLocaleString() : <span className="skeleton inline-block w-8 h-5 align-middle" />}
+                {versionCount != null ? versionCount.toLocaleString(locale) : <span className="skeleton inline-block w-8 h-5 align-middle" />}
               </p>
-              <p className="text-2xs text-muted-foreground mt-1.5">versions</p>
+              <p className="text-2xs text-muted-foreground mt-1.5">{versionCount === 1 ? tr('versionSingular') : tr('versions')}</p>
             </div>
             <div>
               <p className="text-xl font-semibold tabular-nums leading-none text-foreground/80">
-                {fileCount != null ? fileCount.toLocaleString() : <span className="skeleton inline-block w-6 h-5 align-middle" />}
+                {fileCount != null ? fileCount.toLocaleString(locale) : <span className="skeleton inline-block w-6 h-5 align-middle" />}
               </p>
-              <p className="text-2xs text-muted-foreground mt-1.5">files</p>
+              <p className="text-2xs text-muted-foreground mt-1.5">{fileCount === 1 ? tr('fileSingular') : tr('filesLabel')}</p>
             </div>
           </div>
           <Sparkline activity={activity} />
@@ -169,13 +170,13 @@ export function FolderCard({ folder, files, activity }: Props) {
       {menu && <ContextMenu {...menu} onClose={close} />}
       <ConfirmDialog
         open={confirmRemove}
-        title={`Stop watching ${folder.displayName}?`}
-        confirmLabel="Stop watching"
+        title={tr('stopWatchingTitle', folder.displayName)}
+        confirmLabel={tr('stopWatching')}
         destructive
         onConfirm={doRemove}
         onCancel={() => setConfirmRemove(false)}
       >
-        Your files stay where they are. The history is kept for 7 days, so you can undo this.
+        {tr('stopWatchingWarning')}
       </ConfirmDialog>
     </>
   );

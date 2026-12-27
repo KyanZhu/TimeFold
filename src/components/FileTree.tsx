@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight, Pause, Play, Camera, Copy, StickyNote } from 'lucide-react';
@@ -152,13 +153,13 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
 
   function fileMenu(e: React.MouseEvent, f: FileEntry) {
     openMenu(e, [
-      { label: 'Save a version now', icon: <Camera size={14} />, onClick: () => snapshot.mutate(f.id, { onSuccess: () => toast('success', `Saved a version of ${f.relPath.split('/').pop()}.`) }) },
+      { label: tr('saveAVersionNow'), icon: <Camera size={14} />, onClick: () => snapshot.mutate(f.id, { onSuccess: () => toast('success', tr('savedAVersionOf', f.relPath.split('/').pop())) }) },
       {
-        label: f.noAutoSnapshot ? 'Resume automatic versions' : 'Pause automatic versions',
+        label: f.noAutoSnapshot ? tr('resumeAutomaticVersions') : tr('pauseAutomaticVersions'),
         icon: f.noAutoSnapshot ? <Play size={14} /> : <Pause size={14} />,
         onClick: () => setFileOverride.mutate({ id: f.id, noAutoSnapshot: !f.noAutoSnapshot }),
       },
-      { label: 'Copy path', icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(f.relPath) },
+      { label: tr('copyPath'), icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(f.relPath) },
     ]);
   }
 
@@ -166,15 +167,15 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
     const allPaused = node.paused === node.total;
     openMenu(e, [
       {
-        label: allPaused ? 'Resume automatic versions here' : 'Pause automatic versions here',
+        label: allPaused ? tr('resumeAutomaticVersionsHere') : tr('pauseAutomaticVersionsHere'),
         icon: allPaused ? <Play size={14} /> : <Pause size={14} />,
         onClick: () => setPathOverride.mutate({ folderId, pathPrefix: node.path, noAutoSnapshot: !allPaused }, {
           onSuccess: () => toast('info', allPaused
-            ? `Automatic versions are back on for ${node.name}.`
-            : `Automatic versions are paused for ${node.name}, including files added later.`),
+            ? tr('autoSaveResumed', node.name)
+            : tr('autoSavePaused', node.name)),
         }),
       },
-      { label: 'Copy path', icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(node.path) },
+      { label: tr('copyPath'), icon: <Copy size={14} />, separator: true, onClick: () => void navigator.clipboard.writeText(node.path) },
     ]);
   }
 
@@ -182,7 +183,7 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
     return (
       <div className="flex-1 grid place-items-center px-6 text-center">
         <p className="text-sm text-muted-foreground">
-          {q ? <>No files match “{filter}”.</> : 'No files yet. They appear once the first scan finishes.'}
+          {q ? <>{tr('noFilesMatch', filter)}</> : tr('firstScanHint')}
         </p>
       </div>
     );
@@ -194,7 +195,7 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
       tabIndex={0}
       onKeyDown={onKeyDown}
       role="tree"
-      aria-label="Files"
+      aria-label={tr('files')}
       className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2 pb-6 outline-none scroll-fade-y focus-visible:shadow-[inset_0_0_0_2px_hsl(var(--ring)/0.35)] rounded-b-[inherit]"
     >
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -222,7 +223,7 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
                 <ChevronRight size={13} className={`shrink-0 text-faint transition-transform duration-300 ease-zftm ${row.open ? 'rotate-90' : ''}`} />
                 <DirIcon open={row.open} size={15} className="text-muted-foreground" />
                 <span className="flex-1 min-w-0 truncate">{row.node.name}</span>
-                {allPaused && <Pause size={10} className="text-faint shrink-0" aria-label="Automatic versions paused" />}
+                {allPaused && <Pause size={10} className="text-faint shrink-0" aria-label={tr('automaticVersionsPaused')} />}
                 <span className="text-2xs text-faint tabular-nums shrink-0">{row.node.total}</span>
               </button>
             );
@@ -246,8 +247,8 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
                 <span className="truncate">{name}</span>
                 {row.dir && <span className="text-2xs text-faint truncate">{row.dir}</span>}
               </span>
-              {f.note && <StickyNote size={11} className="text-faint shrink-0" aria-label="Has a note" />}
-              {f.noAutoSnapshot && <Pause size={10} className="text-faint shrink-0" aria-label="Automatic versions paused" />}
+              {f.note && <StickyNote size={11} className="text-faint shrink-0" aria-label={tr('hasANote')} />}
+              {f.noAutoSnapshot && <Pause size={10} className="text-faint shrink-0" aria-label={tr('automaticVersionsPaused')} />}
               <span className={`text-2xs tabular-nums shrink-0 min-w-[16px] text-right ${selected ? 'text-muted-foreground' : 'text-faint'}`}>{f.snapshotCount}</span>
             </button>
           );

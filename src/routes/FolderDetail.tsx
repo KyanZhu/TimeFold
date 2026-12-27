@@ -1,9 +1,11 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr, count } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Settings2, History, Pause, Play, Search, X, FileText, StickyNote, Activity, FolderX, ArrowLeft, MousePointerClick,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { format } from '@/lib/time';
 import { useFolders, useToggleFolderPause } from '@/hooks/useFolders';
 import { useFiles, useSearchNotes } from '@/hooks/useTimeline';
 import { FolderIcon } from '@/components/FolderIcon';
@@ -42,7 +44,7 @@ function NotesTab({ folderId, onOpenFile }: { folderId: number; onOpenFile: (fil
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search notes on files and versions"
+            placeholder={tr('searchNotesOnFilesAndVersions')}
             className="field !h-9 pl-9 text-sm"
           />
         </div>
@@ -52,12 +54,12 @@ function NotesTab({ folderId, onOpenFile }: { folderId: number; onOpenFile: (fil
           <div className="max-w-[420px] pt-10 mx-auto text-center">
             <StickyNote size={22} className="mx-auto text-faint mb-3" />
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Notes you add to files or versions show up here. Add one from a file's history with the note button.
+              {tr('notesHint')}
             </p>
           </div>
         )}
         {query.trim() && !isFetching && hits?.length === 0 && (
-          <p className="text-sm text-muted-foreground pt-8 text-center">No notes match “{query}”.</p>
+          <p className="text-sm text-muted-foreground pt-8 text-center">{tr('noNotesMatch', query)}</p>
         )}
         <div ref={listRef} className="max-w-[760px] space-y-2">
           {hits?.map((hit) => {
@@ -72,7 +74,7 @@ function NotesTab({ folderId, onOpenFile }: { folderId: number; onOpenFile: (fil
                   <FileIcon path={hit.label} size={14} className="text-muted-foreground" />
                   <span className="text-sm font-medium truncate flex-1">{hit.label}</span>
                   <span className="text-2xs text-faint shrink-0">
-                    {hit.kind === 'snapshot' && hit.createdAt ? `Version from ${format(new Date(hit.createdAt), 'MMM d, HH:mm')}` : 'Note on the file'}
+                    {hit.kind === 'snapshot' && hit.createdAt ? tr('versionFrom', format(new Date(hit.createdAt), 'MMM d, HH:mm')) : tr('noteOnTheFile')}
                   </span>
                 </div>
                 <p className="text-sm text-muted-foreground mt-2 leading-relaxed whitespace-pre-wrap line-clamp-3">{hit.note}</p>
@@ -91,8 +93,8 @@ function NoSelection({ files }: { files: FileEntry[] }) {
     <div className="flex-1 grid place-items-center px-8">
       <div className="text-center max-w-[300px]">
         <MousePointerClick size={22} className="mx-auto text-faint mb-3" />
-        <p className="text-sm text-muted-foreground">Pick a file to see its history.</p>
-        <p className="text-xs text-faint mt-1.5">{files.length.toLocaleString()} files, {versions.toLocaleString()} versions in this folder.</p>
+        <p className="text-sm text-muted-foreground">{tr('pickAFileToSeeIts')}</p>
+        <p className="text-xs text-faint mt-1.5">{tr('folderTotals', count('fileCount', files.length), count('versionCount', versions))}</p>
       </div>
     </div>
   );
@@ -144,10 +146,10 @@ export function FolderDetail() {
       <div className="flex-1 grid place-items-center p-8">
         <div className="text-center">
           <FolderX size={26} className="mx-auto text-faint mb-3" />
-          <p className="text-md font-medium">This folder isn't being watched</p>
-          <p className="text-sm text-muted-foreground mt-1">It may have been removed.</p>
+          <p className="text-md font-medium">{tr('notWatched')}</p>
+          <p className="text-sm text-muted-foreground mt-1">{tr('itMayHaveBeenRemoved')}</p>
           <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-primary mt-4 hover:underline">
-            <ArrowLeft size={13} />Back to the overview
+            <ArrowLeft size={13} />{tr('backToTheOverview')}
           </Link>
         </div>
       </div>
@@ -172,7 +174,7 @@ export function FolderDetail() {
               <span className={`shrink-0 inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-2xs font-medium
                                 ${isPaused ? 'bg-foreground/[0.06] text-muted-foreground' : 'bg-positive/10 text-positive'}`}>
                 {isPaused ? <Pause size={10} /> : <span className="live-dot w-1.5 h-1.5 rounded-full bg-positive" />}
-                {isPaused ? 'Paused' : 'Watching'}
+                {isPaused ? tr('paused') : tr('watching')}
               </span>
             )}
           </div>
@@ -181,20 +183,20 @@ export function FolderDetail() {
         {folderId != null && (
           <div className="flex items-center gap-1.5 shrink-0">
             <IconButton
-              label={isPaused ? 'Resume watching' : 'Pause watching'}
+              label={isPaused ? tr('resumeWatching') : tr('pauseWatching')}
               disabled={togglePause.isPending || !folder}
               onClick={() => folder && togglePause.mutate(
                 { id: folder.id, paused: !isPaused },
-                { onSuccess: () => toast('info', isPaused ? `Watching ${folder.displayName} again.` : `Paused ${folder.displayName}. Nothing is saved until you resume.`) },
+                { onSuccess: () => toast('info', isPaused ? tr('watchingAgain', folder.displayName) : tr('pausedNotice', folder.displayName)) },
               )}
             >
               {isPaused ? <Play size={16} /> : <Pause size={16} />}
             </IconButton>
-            <IconButton label="Folder settings" onClick={() => navigate(`/folder/${folderId}/settings`)}>
+            <IconButton label={tr('folderSettings')} onClick={() => navigate(`/folder/${folderId}/settings`)}>
               <Settings2 size={16} />
             </IconButton>
             <Button icon={<History size={14} />} onClick={() => navigate(`/folder/${folderId}/recover`)} className="ml-1">
-              Recover files
+              {tr('recoverFiles')}
             </Button>
           </div>
         )}
@@ -204,16 +206,16 @@ export function FolderDetail() {
         <Segmented<Tab>
           value={tab}
           onChange={setTab}
-          ariaLabel="Folder views"
+          ariaLabel={tr('folderViews')}
           options={[
-            { value: 'files', label: 'Files', icon: <FileText size={13} />, count: files?.length },
-            { value: 'activity', label: 'Activity', icon: <Activity size={13} /> },
-            { value: 'notes', label: 'Notes', icon: <StickyNote size={13} /> },
+            { value: 'files', label: tr('files'), icon: <FileText size={13} />, count: files?.length },
+            { value: 'activity', label: tr('activity'), icon: <Activity size={13} /> },
+            { value: 'notes', label: tr('notes'), icon: <StickyNote size={13} /> },
           ]}
         />
         <div className="flex-1" />
         {files && files.length > 0 && (
-          <span className="text-xs text-faint tabular-nums">{totalVersions.toLocaleString()} versions kept</span>
+          <span className="text-xs text-faint tabular-nums">{tr('versionsTotal', count('versionCount', totalVersions))}</span>
         )}
       </div>
 
@@ -221,7 +223,7 @@ export function FolderDetail() {
 
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'files' && (
-          <ErrorBoundary label="Files">
+          <ErrorBoundary label={tr('files')}>
             <aside className="w-[292px] shrink-0 flex flex-col border-r border-[hsl(var(--line))] bg-surface-sunken/40">
               <div className="p-2.5 shrink-0">
                 <div className="relative">
@@ -230,12 +232,12 @@ export function FolderDetail() {
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Escape') setFilter(''); }}
-                    placeholder="Filter files"
+                    placeholder={tr('filterFiles')}
                     className="field !h-8 pl-8 pr-7 text-sm"
-                    aria-label="Filter files"
+                    aria-label={tr('filterFiles')}
                   />
                   {filter && (
-                    <button onClick={() => setFilter('')} aria-label="Clear filter" className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.08]">
+                    <button onClick={() => setFilter('')} aria-label={tr('clearFilter')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.08]">
                       <X size={11} />
                     </button>
                   )}
@@ -251,7 +253,7 @@ export function FolderDetail() {
                   ))}
                 </div>
               ) : error ? (
-                <p className="m-3 p-3 rounded-lg bg-negative/10 text-sm text-negative">Couldn't load the files: {String(error)}</p>
+                <p className="m-3 p-3 rounded-lg bg-negative/10 text-sm text-negative">{tr('loadFilesError')} {diagnostic(error)}</p>
               ) : (
                 <FileTree
                   folderId={folderId!}
@@ -284,12 +286,12 @@ export function FolderDetail() {
       {isPaused && (
         <div className="shrink-0 flex items-center gap-3 px-6 h-10 border-t border-[hsl(var(--line))] bg-foreground/[0.025] text-xs text-muted-foreground">
           <Pause size={12} className="shrink-0" />
-          <span className="flex-1">Watching is paused. Changes to files in this folder aren't saved until you resume.</span>
+          <span className="flex-1">{tr('pausedBanner')}</span>
           <button
             onClick={() => folder && togglePause.mutate({ id: folder.id, paused: false })}
             className="press inline-flex items-center gap-1 h-6 px-2 rounded-md text-xs font-medium text-foreground hover:bg-foreground/[0.07]"
           >
-            <Play size={11} />Resume
+            <Play size={11} />{tr('resume')}
           </button>
         </div>
       )}

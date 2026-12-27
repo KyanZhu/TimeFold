@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useState, useRef, useEffect } from 'react';
 import { StickyNote } from 'lucide-react';
 import { Popover } from './ui/Popover';
@@ -12,7 +13,7 @@ interface Props {
   variant?: 'icon' | 'button';
 }
 
-export function NoteEditor({ initialNote, onSave, placeholder = 'Write a note…', label = 'Note', variant = 'icon' }: Props) {
+export function NoteEditor({ initialNote, onSave, placeholder = tr('writeANote'), label = tr('note'), variant = 'icon' }: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -38,14 +39,14 @@ export function NoteEditor({ initialNote, onSave, placeholder = 'Write a note…
           icon={<StickyNote size={13} fill={hasNote ? 'currentColor' : 'none'} fillOpacity={0.18} />}
           onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
         >
-          {hasNote ? 'Edit note' : 'Add note'}
+          {hasNote ? tr('editNote') : tr('addNote')}
         </Button>
       ) : (
         <button
           ref={btnRef}
           onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-          aria-label={hasNote ? 'Edit note' : 'Add note'}
-          data-tip={hasNote ? 'Edit note' : 'Add note'}
+          aria-label={hasNote ? tr('editNote') : tr('addNote')}
+          data-tip={hasNote ? tr('editNote') : tr('addNote')}
           className={`press w-6 h-6 rounded-[calc(6px*var(--rs))] grid place-items-center shrink-0
                       ${hasNote ? 'text-foreground/80 hover:bg-foreground/[0.07]' : 'text-faint hover:text-foreground hover:bg-foreground/[0.07]'}`}
         >
@@ -57,7 +58,7 @@ export function NoteEditor({ initialNote, onSave, placeholder = 'Write a note…
         <div className="p-3">
           <div className="flex items-center justify-between mb-2 px-0.5">
             <span className="text-xs font-medium text-muted-foreground">{label}</span>
-            <span className="text-2xs text-faint">{IS_MAC ? '⌘' : 'Ctrl'} ↵ to save</span>
+            <span className="text-2xs text-faint">{IS_MAC ? '⌘' : 'Ctrl'} {tr('toSave')}</span>
           </div>
           <textarea
             autoFocus
@@ -73,12 +74,12 @@ export function NoteEditor({ initialNote, onSave, placeholder = 'Write a note…
           <div className="flex items-center gap-2 mt-2.5">
             {hasNote && (
               <Button size="sm" variant="quiet-danger" onClick={() => { onSave(null); setOpen(false); }}>
-                Remove
+                {tr('removeLabel')}
               </Button>
             )}
             <div className="flex-1" />
-            <Button size="sm" variant="ghost" onClick={() => { setDraft(initialNote ?? ''); setOpen(false); }}>Cancel</Button>
-            <Button size="sm" variant="primary" onClick={save}>Save</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setDraft(initialNote ?? ''); setOpen(false); }}>{tr('cancel')}</Button>
+            <Button size="sm" variant="primary" onClick={save}>{tr('save')}</Button>
           </div>
         </div>
       </Popover>

@@ -3,6 +3,12 @@
 All notable changes to ZFileTimeMachine are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] — 2026-12-27
+
+### Added
+
+- English and Simplified Chinese across the app and tray, including recovery previews and warnings. Settings → General lets you follow the system or choose a language without restarting. The in-place confirmation word remains `RESTORE`.
+
 ## [0.3.1] — 2026-12-27
 
 ### Fixed

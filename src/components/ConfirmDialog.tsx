@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import type { ReactNode } from 'react';
 import { Sheet } from './ui/Sheet';
 import { Button } from './ui/Button';
@@ -15,7 +16,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ open, title, children, confirmLabel, cancelLabel = 'Cancel', destructive, loading, icon, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({ open, title, children, confirmLabel, cancelLabel = tr('cancel'), destructive, loading, icon, onConfirm, onCancel }: Props) {
   return (
     <Sheet open={open} onClose={onCancel} width={400} label={title} role="alertdialog" dismissible={!loading}>
       <div className="px-6 pt-6 pb-5">

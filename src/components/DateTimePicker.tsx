@@ -1,3 +1,4 @@
+import { tr, locale } from '@/lib/i18n';
 import { useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Calendar, X } from 'lucide-react';
 import { Popover } from './ui/Popover';
@@ -9,8 +10,6 @@ interface Props {
   placeholder?: string;
 }
 
-const DAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function pad(n: number) { return String(n).padStart(2, '0'); }
 
@@ -24,7 +23,7 @@ function parseValue(v: string): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-export function DateTimePicker({ value, onChange, placeholder = 'Pick a date and time' }: Props) {
+export function DateTimePicker({ value, onChange, placeholder = tr('pickADateAndTime') }: Props) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const parsed = parseValue(value);
@@ -77,12 +76,12 @@ export function DateTimePicker({ value, onChange, placeholder = 'Pick a date and
       >
         <Calendar size={14} className={parsed ? 'text-primary' : 'text-faint'} />
         <span className={`flex-1 text-sm truncate ${parsed ? 'text-foreground' : 'text-faint'}`}>
-          {parsed ? parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : placeholder}
+          {parsed ? parsed.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : placeholder}
         </span>
         {parsed && (
           <button
             onClick={(e) => { e.stopPropagation(); onChange(''); }}
-            aria-label="Clear the date"
+            aria-label={tr('clearTheDate')}
             className="w-5 h-5 grid place-items-center rounded-full text-faint hover:text-foreground hover:bg-foreground/[0.08]"
           >
             <X size={11} />
@@ -96,16 +95,16 @@ export function DateTimePicker({ value, onChange, placeholder = 'Pick a date and
           className="select-none"
         >
           <div className="flex items-center justify-between px-3 pt-3 pb-1">
-            <button onClick={() => shiftMonth(-1)} aria-label="Previous month" className="press w-7 h-7 grid place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]">
+            <button onClick={() => shiftMonth(-1)} aria-label={tr('previousMonth')} className="press w-7 h-7 grid place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]">
               <ChevronLeft size={15} />
             </button>
-            <span className="text-sm font-semibold tabular-nums">{MONTHS[view.m]} {view.y}</span>
-            <button onClick={() => shiftMonth(1)} aria-label="Next month" className="press w-7 h-7 grid place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]">
+            <span className="text-sm font-semibold tabular-nums">{new Date(view.y, view.m, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })}</span>
+            <button onClick={() => shiftMonth(1)} aria-label={tr('nextMonth')} className="press w-7 h-7 grid place-items-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]">
               <ChevronRight size={15} />
             </button>
           </div>
           <div className="grid grid-cols-7 px-3 pt-1">
-            {DAYS.map((d) => <div key={d} className="text-center text-2xs text-faint py-1">{d}</div>)}
+            {Array.from({ length: 7 }, (_, i) => <div key={i} className="text-center text-2xs text-faint py-1">{new Date(2023, 0, i + 1).toLocaleDateString(locale, { weekday: 'short' })}</div>)}
           </div>
           <div className="grid grid-cols-7 px-3 pb-2 gap-y-0.5">
             {cells.map((day, i) => {
@@ -130,24 +129,24 @@ export function DateTimePicker({ value, onChange, placeholder = 'Pick a date and
             })}
           </div>
           <div className="flex items-center gap-2 px-4 py-3 border-t border-[hsl(var(--line))]">
-            <span className="text-xs text-muted-foreground">Time</span>
+            <span className="text-xs text-muted-foreground">{tr('time')}</span>
             <div className="flex items-center gap-1 ml-auto">
               <input
-                type="number" min={0} max={23} value={pad(hour)} aria-label="Hour"
+                type="number" min={0} max={23} value={pad(hour)} aria-label={tr('hour')}
                 onChange={(e) => setHour(Math.min(23, Math.max(0, parseInt(e.target.value) || 0)))}
                 className="field !h-8 !w-12 !px-1 text-center font-mono tabular-nums"
               />
               <span className="text-faint font-mono">:</span>
               <input
-                type="number" min={0} max={59} value={pad(minute)} aria-label="Minute"
+                type="number" min={0} max={59} value={pad(minute)} aria-label={tr('minute')}
                 onChange={(e) => setMinute(Math.min(59, Math.max(0, parseInt(e.target.value) || 0)))}
                 className="field !h-8 !w-12 !px-1 text-center font-mono tabular-nums"
               />
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 px-4 pb-4">
-            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button size="sm" variant="primary" onClick={commit} disabled={!sel}>Use this time</Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{tr('cancel')}</Button>
+            <Button size="sm" variant="primary" onClick={commit} disabled={!sel}>{tr('useThisTime')}</Button>
           </div>
         </div>
       </Popover>

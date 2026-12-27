@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { gsap, dur } from '@/lib/motion';
@@ -148,7 +149,7 @@ export function SheetHeader({ title, description, icon, onClose }: {
       {onClose && (
         <button
           onClick={onClose}
-          aria-label="Close"
+          aria-label={tr('close')}
           className="press -mr-2 -mt-1 w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]"
         >
           <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>

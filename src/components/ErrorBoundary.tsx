@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { TriangleAlert, RotateCcw } from 'lucide-react';
 
@@ -31,14 +32,14 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="w-12 h-12 mx-auto rounded-[calc(13px*var(--rs))] bg-destructive/10 text-destructive grid place-items-center mb-4">
             <TriangleAlert size={22} />
           </div>
-          <p className="text-md font-medium">{this.props.label ? `${this.props.label} stopped working` : 'Something went wrong'}</p>
+          <p className="text-md font-medium">{this.props.label ? tr('stoppedWorking', this.props.label) : tr('somethingWentWrong')}</p>
           <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed font-mono selectable break-words">{this.state.error.message}</p>
           <button
             onClick={this.reset}
             className="press mt-5 inline-flex items-center gap-2 h-8 px-3.5 rounded-[calc(9px*var(--rs))] text-sm font-medium bg-surface-raised shadow-button hover:bg-foreground/[0.06]"
           >
             <RotateCcw size={13} />
-            Try again
+            {tr('tryAgain')}
           </button>
         </div>
       </div>

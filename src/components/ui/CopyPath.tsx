@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { formatPath } from '@/lib/tauri';
@@ -31,8 +32,8 @@ export function CopyPath({ path, display, className = '', mono = true }: Props) 
     <button
       type="button"
       onClick={copy}
-      data-tip={copied ? 'Copied' : 'Click to copy'}
-      aria-label={`Copy ${path}`}
+      data-tip={copied ? tr('copied') : tr('clickToCopy')}
+      aria-label={tr('copy', path)}
       className={`group/copy relative inline-flex items-center gap-1.5 max-w-full min-w-0 -mx-1 px-1 rounded-[calc(5px*var(--rs))] text-left
                   text-faint hover:text-muted-foreground hover:bg-foreground/[0.05] transition-colors ${className}`}
     >

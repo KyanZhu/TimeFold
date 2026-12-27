@@ -1,3 +1,5 @@
+import { diagnostic } from '@/lib/diagnostic';
+import { tr } from '@/lib/i18n';
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -39,7 +41,7 @@ export function useLiveEvents() {
         scheduleFilesInvalidate(p.folderId);
         qc.invalidateQueries({ queryKey: ['activity', p.folderId] });
         if (openFolderRef.current === p.folderId) {
-          toast('info', `${p.relPath.split('/').pop()} was deleted. Its versions are kept, and Recover can bring it back.`);
+          toast('info', tr('fileDeletedNotice', p.relPath.split('/').pop()));
         }
       }),
 
@@ -52,13 +54,13 @@ export function useLiveEvents() {
         scheduleFilesInvalidate(p.folder_id);
         qc.invalidateQueries({ queryKey: ['snapshots', p.file_id] });
         if (openFolderRef.current === p.folder_id) {
-          toast('info', `Renamed ${p.old_path.split('/').pop()} to ${p.new_path.split('/').pop()}. Its history moved with it.`);
+          toast('info', tr('fileRenamedNotice', p.old_path.split('/').pop(), p.new_path.split('/').pop()));
         }
       }),
 
       events.onError((p) => {
         console.error('[zftm]', p.code, p.message, p.context);
-        toast('error', p.message);
+        toast('error', diagnostic(p.message));
       }),
     ];
 
