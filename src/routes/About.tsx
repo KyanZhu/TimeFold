@@ -2,7 +2,7 @@ import { tr } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { Github, Globe, ArrowUpRight, GitFork } from 'lucide-react';
+import { Github, ArrowUpRight, GitFork } from 'lucide-react';
 import logoUrl from '@/assets/logo.png';
 import { gsap, dur, prefersReducedMotion } from '@/lib/motion';
 
@@ -10,13 +10,13 @@ function openUrl(url: string) {
   void invoke('open_path', { path: url });
 }
 
-function LinkRow({ icon, label, sub, url }: { icon: React.ReactNode; label: string; sub?: string; url: string }) {
+function LinkRow({ icon, label, url }: { icon: React.ReactNode; label: string; url: string }) {
   return (
     <button onClick={() => openUrl(url)} className="group w-full flex items-center gap-3.5 px-4 h-14 text-left hover:bg-foreground/[0.035]">
       <span className="w-8 h-8 rounded-[calc(9px*var(--rs))] bg-foreground/[0.055] text-muted-foreground grid place-items-center shrink-0 group-hover:text-foreground transition-colors">{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="block text-sm">{label}</span>
-        <span className="block text-xs text-faint truncate">{sub ?? url.replace('https://', '')}</span>
+        <span className="block text-xs text-faint truncate">{url.replace('https://', '')}</span>
       </span>
       <ArrowUpRight size={15} className="text-faint group-hover:text-foreground group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-[color,transform] duration-300 ease-zftm shrink-0" />
     </button>
@@ -82,9 +82,7 @@ export function About() {
             <h2 className="text-sm font-semibold px-1 mb-2">{tr('originalAuthor')}</h2>
             <div className="rounded-xl bg-card shadow-card divide-y divide-[hsl(var(--line))] overflow-hidden">
               <LinkRow icon={<Github size={16} />} label={tr('upstreamSource')} url="https://github.com/TheHolyOneZ/ZFileTimeMachine" />
-              <LinkRow icon={<Globe size={16} />} label={tr('upstreamPage')} url="https://zsync.eu/zftm/" />
               <LinkRow icon={<Github size={16} />} label={tr('theholyonezOnGitHub')} url="https://github.com/TheHolyOneZ" />
-              <LinkRow icon={<Globe size={16} />} label="zsync.eu" sub={tr('moreToolsAndProjects')} url="https://zsync.eu" />
             </div>
             <p className="text-xs text-faint mt-2 px-1">{tr('otherProjectsSummary')}</p>
           </section>
