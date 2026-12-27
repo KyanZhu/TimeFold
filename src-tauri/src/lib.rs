@@ -50,7 +50,7 @@ pub fn run() {
         )
         .init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(storage::Startup::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--hidden") {
@@ -220,7 +220,10 @@ pub fn run() {
             commands::notes::set_file_note,
             commands::notes::set_snapshot_note,
             commands::notes::search_notes,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running TimeFold");
+        ]);
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    storage::restart::run(builder, context);
+    #[cfg(not(windows))]
+    builder.run(context).expect("error while running TimeFold");
 }

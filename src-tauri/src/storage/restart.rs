@@ -6,12 +6,82 @@ use std::{
     process::{self, Child, Command},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
-    System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    Foundation::{
+        CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
+    System::Threading::{
+        CreateMutexW, OpenProcess, ReleaseMutex, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    },
     UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK},
 };
 
 const PARENT: &str = "TIMEFOLD_MIGRATION_PARENT";
+
+// HANDLE is !Send: only the thread that acquired a mutex may release it.
+pub(super) struct Guard(HANDLE);
+
+impl Guard {
+    fn acquire(name: String) -> io::Result<Self> {
+        let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: NUL-terminated name, default security, non-inheritable handle.
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // A forwarded secondary exits inside the plugin without running Drop.
+        let error = match unsafe { WaitForSingleObject(handle, 60_000) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => return Ok(Self(handle)),
+            WAIT_TIMEOUT => {
+                io::Error::other("Another TimeFold instance is still starting or exiting")
+            }
+            _ => io::Error::last_os_error(),
+        };
+        unsafe { CloseHandle(handle) };
+        Err(error)
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        // SAFETY: this thread owns the mutex and the handle is unique.
+        unsafe {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+
+pub(super) fn build<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    context: tauri::Context<R>,
+) -> tauri::Result<(tauri::App<R>, Guard, Guard)> {
+    let id = &context.config().identifier;
+    let owner = format!("{id}-owner");
+    // The plugin can let a duplicate through between creating its mutex and
+    // creating the window that receives activation messages. Serialize setup.
+    let startup = Guard::acquire(format!("{id}-startup"))?;
+    let app = builder.build(context)?;
+    // Normally the plugin has already forwarded a second launch and exited.
+    // At shutdown it releases its mutex before the old process closes its DB.
+    let owner = Guard::acquire(owner)?;
+    Ok((app, startup, owner))
+}
+
+pub(crate) fn run<R: tauri::Runtime>(builder: tauri::Builder<R>, context: tauri::Context<R>) {
+    match build(builder, context) {
+        Ok((app, startup, _owner)) => {
+            let mut startup = Some(startup);
+            app.run(move |_, event| {
+                if matches!(event, tauri::RunEvent::Ready) {
+                    startup.take();
+                }
+            });
+        }
+        Err(e) => message(&format!(
+            "TimeFold 启动失败，请重新打开程序。\nTimeFold could not start. Reopen the app.\n{e}"
+        )),
+    }
+}
 
 pub(super) fn spawn(command: &mut Command) -> io::Result<Child> {
     command.env(PARENT, process::id().to_string()).spawn()
@@ -46,15 +116,21 @@ pub(super) fn wait_for_exit() -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn warn(error: io::Error) {
-    // The WebView may be unavailable on either side of the handoff.
-    let text = format!(
-        "{}\n{}\n{error}\0",
+pub(super) fn warning_text(error: &io::Error) -> String {
+    format!(
+        "{}\n{}\n{error}",
         crate::language::text("zh-CN", "restartFailed"),
         crate::language::text("en", "restartFailed")
     )
-    .encode_utf16()
-    .collect::<Vec<_>>();
+}
+
+pub(super) fn warn(error: io::Error) {
+    // The WebView may be unavailable on either side of the handoff.
+    message(&warning_text(&error));
+}
+
+fn message(text: &str) {
+    let text: Vec<_> = text.encode_utf16().chain([0]).collect();
     // SAFETY: both UTF-16 strings remain terminated and valid for this call.
     unsafe {
         MessageBoxW(
