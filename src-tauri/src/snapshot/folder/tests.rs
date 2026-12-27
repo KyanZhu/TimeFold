@@ -324,8 +324,10 @@ fn races_and_failed_transactions_do_not_publish_or_overwrite() {
     let req = f.request(id, None);
     let token = preview(&f.db, &f.cas, &req).unwrap().token;
     assert!(
-        capture_checked(&f.db, &f.cas, f.id, "change", || fs::write(&p, b"third!")
-            .unwrap())
+        capture_checked(&f.db, &f.cas, f.id, "change", None, || fs::write(
+            &p, b"third!"
+        )
+        .unwrap())
         .is_err()
     );
     assert!(restore(&f.db, &f.cas, &req, &token, true).is_err());
@@ -336,6 +338,48 @@ fn races_and_failed_transactions_do_not_publish_or_overwrite() {
     assert!(f.blob(b"first").exists());
     assert!(!f.blob(b"third!").exists());
     assert_eq!(fs::read(p).unwrap(), b"third!");
+}
+
+#[test]
+fn directory_notes_follow_exact_points_and_roll_back_on_failure() {
+    let mut f = Fixture::new();
+    fs::write(f.root.join("first"), b"one").unwrap();
+    let a = capture_manual(&f.db, &f.cas, f.id, Some("  里程碑  "))
+        .unwrap()
+        .unwrap();
+    assert!(capture_manual(&f.db, &f.cas, f.id, Some("wrong"))
+        .unwrap()
+        .is_none());
+    fs::write(f.root.join("second"), b"two").unwrap();
+    let b = capture_manual(&f.db, &f.cas, f.id, Some("  "))
+        .unwrap()
+        .unwrap();
+    fs::write(f.root.join("third"), b"three").unwrap();
+    let c = f.save("change");
+    f.reopen();
+    let points = f.list().points;
+    assert_eq!(
+        points
+            .iter()
+            .map(|p| (p.id, p.note.as_deref()))
+            .collect::<Vec<_>>(),
+        [(c, None), (b, None), (a, Some("里程碑"))]
+    );
+    set_note(&f.db, f.id, a, Some("edited")).unwrap();
+    assert!(set_note(&f.db, f.id + 1, a, Some("wrong")).is_err());
+    f.db.execute_batch(
+        "CREATE TRIGGER reject_note BEFORE INSERT ON folder_point_notes
+        BEGIN SELECT RAISE(ABORT,'note fault'); END;",
+    )
+    .unwrap();
+    fs::write(f.root.join("failed"), b"four").unwrap();
+    assert!(capture_manual(&f.db, &f.cas, f.id, Some("failed")).is_err());
+    f.reopen();
+    assert_eq!(f.list().points.len(), 3);
+    assert_eq!(f.list().points[2].note.as_deref(), Some("edited"));
+    check(&f.export(a, "old"), &expected([("first", Some(b"one"))]));
+    set_note(&f.db, f.id, a, None).unwrap();
+    assert_eq!(f.list().points[2].note, None);
 }
 
 #[test]

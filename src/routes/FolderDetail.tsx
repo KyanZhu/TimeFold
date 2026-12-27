@@ -14,6 +14,7 @@ import { CopyPath } from '@/components/ui/CopyPath';
 import { FileTree } from '@/components/FileTree';
 import { HistoryPane } from '@/components/HistoryPane';
 import { FolderTimeline } from '@/components/FolderTimeline';
+import { ManualNoteProvider } from '@/context/ManualNoteContext';
 import { ScanProgress } from '@/components/ScanProgress';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -223,10 +224,11 @@ export function FolderDetail() {
 
       {folderId != null && <ScanProgress folderId={folderId} />}
 
+      <ManualNoteProvider key={folderId}>
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'timeline' && folder && (
           <ErrorBoundary label={tr('folderTimeline')}>
-            <FolderTimeline key={folder.id} folderId={folder.id} />
+            <FolderTimeline key={folder.id} folderId={folder.id} folderPath={folder.path} />
           </ErrorBoundary>
         )}
         {tab === 'files' && (
@@ -289,6 +291,8 @@ export function FolderDetail() {
           <NotesTab folderId={folderId} onOpenFile={(fid) => { setSelectedId(fid); setTab('files'); }} />
         )}
       </div>
+
+      </ManualNoteProvider>
 
       {isPaused && (
         <div className="shrink-0 flex items-center gap-3 px-6 h-10 border-t border-[hsl(var(--line))] bg-foreground/[0.025] text-xs text-muted-foreground">

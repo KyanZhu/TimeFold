@@ -31,10 +31,24 @@ pub async fn folder_timeline(
 #[tauri::command]
 pub async fn capture_folder(
     folder_id: i64,
+    note: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Option<i64>, String> {
     run(state, move |db, cas| {
-        folder::capture(db, cas, folder_id, "manual")
+        folder::capture_manual(db, cas, folder_id, note.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_folder_point_note(
+    folder_id: i64,
+    point_id: i64,
+    note: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    run(state, move |db, _| {
+        folder::set_note(db, folder_id, point_id, note.as_deref())
     })
     .await
 }

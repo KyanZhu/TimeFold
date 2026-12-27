@@ -5,9 +5,11 @@ import { tr, locale } from '@/lib/i18n';
 import { diagnostic } from '@/lib/diagnostic';
 import { format } from '@/lib/time';
 import { pickFolder } from '@/lib/tauri';
-import { capture, preview, restore, timeline, type Change, type FolderPoint,
+import { capture, preview, restore, timeline, setFolderNote, type Change, type FolderPoint,
   type FolderPreview, type FolderRequest } from '@/lib/folderTimeline';
 import { SnapshotSource } from './SnapshotSource';
+import { NoteEditor } from './NoteEditor';
+import { useManualNote } from '@/context/ManualNoteContext';
 import { Button } from './ui/Button';
 import { Sheet } from './ui/Sheet';
 
@@ -36,7 +38,8 @@ function Rows({ entries }: { entries: Change[] }) {
 
 interface Pending { request: FolderRequest; point: FolderPoint; plan: FolderPreview }
 
-export function FolderTimeline({ folderId }: { folderId: number }) {
+export function FolderTimeline({ folderId, folderPath }: { folderId: number; folderPath: string }) {
+  const prompt = useManualNote();
   const client = useQueryClient();
   const history = useQuery({ queryKey: ['folder-timeline', folderId], queryFn: () => timeline(folderId), staleTime: 0 });
   const points = history.data?.points ?? [];
@@ -83,9 +86,9 @@ export function FolderTimeline({ folderId }: { folderId: number }) {
     catch (e) { setPending(undefined); setError(e); void history.refetch(); }
     finally { setBusy(false); }
   }
-  function save() {
+  function save(note: string | null) {
     void run(async () => {
-      const id = await capture(folderId);
+      const id = await capture(folderId, note);
       setSaved(id != null);
       await history.refetch();
       if (id != null) setSelected(id);
@@ -116,7 +119,7 @@ export function FolderTimeline({ folderId }: { folderId: number }) {
   return <section className="flex-1 min-w-0 flex flex-col text-sm" aria-label={tr('folderTimeline')}>
     <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[hsl(var(--line))]">
       <p className="text-xs text-muted-foreground">{tr('folderWheel')}</p>
-      <Button onClick={save} disabled={busy} icon={<Camera size={15} />}>{tr('folderSave')}</Button>
+      <Button onClick={() => prompt({ scope: 'folder', path: folderPath, submit: save })} disabled={busy} icon={<Camera size={15} />}>{tr('folderSave')}</Button>
     </div>
     <div aria-live="polite" className="px-5 text-xs break-all">
       {busy && <p className="py-2">{tr('folderVerifying')}</p>}
@@ -144,11 +147,20 @@ export function FolderTimeline({ folderId }: { folderId: number }) {
               <SnapshotSource source={p.source} />
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{tr('folderChanges', p.entries.filter(e => e.kind !== 'unchanged').length)}</p>
+            {p.note && <p className="text-xs mt-1 line-clamp-2 break-all">{p.note}</p>}
           </button>)}
         </div>
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="p-4 space-y-2">
-            <h2 className="font-semibold tabular-nums">{stamp(point)} · {index + 1} / {points.length}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <h2 className="font-semibold tabular-nums">{stamp(point)} · {index + 1} / {points.length}</h2>
+              <NoteEditor key={point.id} variant="button" initialNote={point.note} label={tr('noteOnThisVersion')}
+                onSave={note => void run(async () => {
+                  await setFolderNote(folderId, point.id, note);
+                  await history.refetch();
+                })} />
+            </div>
+            {point.note && <p className="text-xs select-text whitespace-pre-wrap max-h-20 overflow-auto break-all">{point.note}</p>}
             <p className="text-xs text-muted-foreground">{tr(index === points.length - 1 ? 'folderBaseline' : 'folderCompare')}</p>
             {scoped(point) && <p className="text-xs font-medium">{tr('folderOmitted', point.excluded, point.oversized)}</p>}
             <label className="flex gap-2 items-center text-xs">

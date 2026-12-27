@@ -501,7 +501,7 @@ pub fn insert_snapshot(
 pub fn list_snapshots(conn: &Connection, file_id: i64) -> Result<Vec<Snapshot>, AppError> {
     let mut stmt = conn.prepare(
         "SELECT id, file_id, content_hash, size_bytes, delta_bytes, source, created_at, note
-         FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC"
+         FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC, id DESC"
     )?;
     let rows = stmt.query_map(params![file_id], map_snapshot)?;
     rows.map(|r| r.map_err(AppError::Database)).collect()
@@ -611,7 +611,7 @@ pub fn delete_oldest_snapshots_over_limit(
 ) -> Result<Vec<String>, AppError> {
     let mut stmt = conn.prepare(
         "SELECT content_hash FROM snapshots WHERE file_id = ?1
-         ORDER BY created_at DESC LIMIT -1 OFFSET ?2",
+         ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?2",
     )?;
     let hashes: Vec<String> = stmt
         .query_map(params![file_id, keep], |r| r.get(0))?
@@ -622,7 +622,7 @@ pub fn delete_oldest_snapshots_over_limit(
         conn.execute(
             "DELETE FROM snapshots WHERE file_id = ?1
              AND id NOT IN (
-               SELECT id FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC LIMIT ?2
+               SELECT id FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2
              )",
             params![file_id, keep],
         )?;

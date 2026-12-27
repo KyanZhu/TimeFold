@@ -1,5 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as api from '@/lib/tauri';
+import { useManualNote } from '@/context/ManualNoteContext';
+import { useToast } from '@/context/ToastContext';
+import { tr } from '@/lib/i18n';
+import { diagnostic } from '@/lib/diagnostic';
+import type { FileEntry } from '@/lib/types';
 
 export function useFiles(folderId: number | undefined) {
   return useQuery({
@@ -58,14 +63,23 @@ export function useRewind() {
 
 export function useManualSnapshot() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (fileId: number) => api.triggerManualSnapshot(fileId),
-    onSuccess: (snap) => {
+  const prompt = useManualNote();
+  const { toast } = useToast();
+  const mutation = useMutation({
+    mutationFn: ({ file, note }: { file: FileEntry; note: string | null }) => api.triggerManualSnapshot(file, note),
+    onError: (e) => toast(String(e) === 'No file changes' ? 'info' : 'error', diagnostic(e)),
+    onSuccess: (snap, { file }) => {
+      toast('success', tr('savedAVersionOf', file.relPath.split('/').pop()));
+      qc.invalidateQueries({ queryKey: ['notes-search'] });
       qc.invalidateQueries({ queryKey: ['snapshots', snap.fileId] });
       qc.invalidateQueries({ queryKey: ['line-stats', snap.fileId] });
       qc.invalidateQueries({ queryKey: ['files'] });
     },
   });
+  return {
+    isPending: mutation.isPending,
+    request: (file: FileEntry) => prompt({ scope: 'file', path: file.relPath, submit: note => mutation.mutate({ file, note }) }),
+  };
 }
 
 export function useSetFileNote() {

@@ -358,7 +358,7 @@ pub fn snapshot_file<R: Runtime>(
     check_rename: bool,
     source: &str,
 ) -> Result<Option<Snapshot>, AppError> {
-    snapshot_file_inner(folder_id, abs_path, rel_path, config, db, cas, app, check_rename, source, false)
+    snapshot_file_inner(folder_id, abs_path, rel_path, config, db, cas, app, check_rename, source, false, None)
 }
 
 pub(crate) fn size_skip_reason(config: &FolderConfig, is_binary: bool, file_size: u64) -> Option<String> {
@@ -370,7 +370,7 @@ pub(crate) fn size_skip_reason(config: &FolderConfig, is_binary: bool, file_size
     (file_size > max_mb.saturating_mul(1024 * 1024)).then(|| format!("{kind} file exceeds {max_mb}MB cap"))
 }
 
-fn snapshot_file_inner<R: Runtime>(
+pub(crate) fn snapshot_file_inner<R: Runtime>(
     folder_id: i64,
     abs_path: &std::path::Path,
     rel_path: &str,
@@ -381,6 +381,7 @@ fn snapshot_file_inner<R: Runtime>(
     check_rename: bool,
     source: &str,
     silent: bool,
+    manual_request: Option<(i64, Option<&str>)>,
 ) -> Result<Option<Snapshot>, AppError> {
     if !abs_path.exists() {
         return Ok(None);
@@ -415,6 +416,17 @@ fn snapshot_file_inner<R: Runtime>(
     let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
 
     let existing = repo::get_file_by_path(&conn, folder_id, rel_path)?;
+    if let Some((id, _)) = manual_request {
+        if source != "manual" || existing.as_ref().map(|f| f.id) != Some(id)
+            || crate::snapshot::hasher::hash_file(abs_path)? != hash {
+            return Err(AppError::Other("Folder changed during operation".into()));
+        }
+        if existing.as_ref().and_then(|f| f.current_hash.as_ref()) == Some(&hash)
+            && repo::snapshot_id_for_hash(&conn, id, &hash)?.is_some() {
+            cas.get_verified(&hash)?;
+            return Err(AppError::Other("No file changes".into()));
+        }
+    }
     if let Some(f) = &existing {
         if f.current_hash.as_deref() == Some(&hash) && source != "manual" {
             if let Ok(true) = repo::revive_file(&conn, f.id) {
@@ -478,30 +490,38 @@ fn snapshot_file_inner<R: Runtime>(
     }
 
     let compress = config.compression_enabled.unwrap_or(false);
+    if manual_request.is_some() {
+        // If saving the note or retaining the new row fails, GC can still
+        // reclaim a newly written object after the transaction rolls back.
+        conn.execute("INSERT OR IGNORE INTO cas_refs(content_hash,size_bytes,ref_count) VALUES (?,?,0)",
+            rusqlite::params![hash,file_size])?;
+    }
     cas.put_with_compression(&data, compress)?;
-    if source == "pre-rewind" {
+    if source == "pre-rewind" || manual_request.is_some() {
         // A deduplicated put may have reused a corrupt object. Check it before
         // recording a backup or pruning any of the file's existing history.
         cas.get_verified(&hash)?;
     }
 
-    let file = repo::upsert_file(&conn, folder_id, rel_path, is_binary, Some(&hash), last_modified)?;
+    let tx = conn.unchecked_transaction()?;
+    let file = repo::upsert_file(&tx, folder_id, rel_path, is_binary, Some(&hash), last_modified)?;
 
-    let prev_size = repo::get_latest_snapshot(&conn, file.id)
-        .ok()
-        .flatten()
+    let prev_size = repo::get_latest_snapshot(&tx, file.id)?
         .map(|s| s.size_bytes)
         .unwrap_or(0);
     let delta = file_size as i64 - prev_size;
 
-    repo::increment_cas_ref(&conn, &hash, file_size as i64)?;
-    let snap = repo::insert_snapshot(&conn, file.id, &hash, file_size as i64, delta, source)?;
-    repo::update_file_hash(&conn, file.id, &hash, last_modified)?;
-
-
-    if let Err(e) = retention::enforce(&conn, cas, file.id, &config.retention) {
-        tracing::warn!("retention enforce failed for file {}: {e}", file.id);
+    repo::increment_cas_ref(&tx, &hash, file_size as i64)?;
+    let mut snap = repo::insert_snapshot(&tx, file.id, &hash, file_size as i64, delta, source)?;
+    if let Some(note) = manual_request.and_then(|(_, note)| note).map(str::trim).filter(|s| !s.is_empty()) {
+        repo::set_snapshot_note(&tx, snap.id, Some(note))?;
+        snap.note = Some(note.to_owned());
     }
+    retention::enforce(&tx, cas, file.id, &config.retention)?;
+    if manual_request.is_some() && repo::get_snapshot(&tx, snap.id)?.is_none() {
+        return Err(AppError::Other("No snapshot created".into()));
+    }
+    tx.commit()?;
 
     if !silent {
         emit_snapshot_created(app, SnapshotCreated {
@@ -572,7 +592,7 @@ pub fn initial_scan<R: Runtime>(
 
         } else {
 
-            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, "initial", true) {
+            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, "initial", true, None) {
                 tracing::debug!("initial_scan: skipped {rel_path}: {e}");
             } else {
                 new_count += 1;
@@ -787,6 +807,48 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn manual_notes_are_atomic_and_survive_reopening_the_database() {
+        let env = setup();
+        let first = env.save("version", "initial");
+        let path = env.root.join("version");
+        let manual = |note: &str| {
+            tauri::async_runtime::block_on(crate::commands::snapshots::trigger_manual_snapshot(
+                first.file_id, Some("version".into()), Some(note.into()), env.app.handle().clone(), env.app.state(),
+            ))
+        };
+        assert_eq!(first.note, None);
+        repo::set_snapshot_note(&env.db.lock().unwrap(), first.id, Some("old note")).unwrap();
+        std::fs::write(&path, "manual").unwrap();
+        let saved = manual("  中文 note {0}  ").unwrap();
+        assert_eq!(saved.note.as_deref(), Some("中文 note {0}"));
+        assert!(manual("wrong version").is_err());
+        std::fs::write(&path, "blank").unwrap();
+        let blank = manual("   ").unwrap();
+        assert_eq!(blank.note, None);
+        let auto = env.save("version", "changed");
+        std::fs::write(&path, "protect").unwrap();
+        let protection = snapshot_file(env.folder_id, &path, "version", &env.config,
+            &env.db, &env.cas, env.app.handle(), false, "pre-rewind").unwrap().unwrap();
+        repo::set_snapshot_note(&env.db.lock().unwrap(), first.id, Some("edited")).unwrap();
+        env.db.lock().unwrap().execute_batch("CREATE TRIGGER reject_note BEFORE UPDATE OF note ON snapshots
+            BEGIN SELECT RAISE(ABORT,'note fault'); END;").unwrap();
+        std::fs::write(&path, "failed").unwrap();
+        assert!(manual("failed note").unwrap_err().contains("note fault"));
+        assert_eq!(retention::gc(&env.db.lock().unwrap(), &env.cas).unwrap(), 1);
+        let location = env._dir.path().join("db.sqlite");
+        let _dir = env._dir;
+        drop(env.app);
+        drop(env.db);
+        let db = Connection::open(location).unwrap();
+        migrations::run(&db).unwrap();
+        let get = |id| repo::get_snapshot(&db, id).unwrap().unwrap().note;
+        assert_eq!(get(first.id).as_deref(), Some("edited"));
+        assert_eq!(get(saved.id).as_deref(), Some("中文 note {0}"));
+        assert_eq!((get(blank.id), get(auto.id), get(protection.id)), (None, None, None));
+        assert_eq!(repo::count_snapshots(&db, first.file_id).unwrap(), 5);
+    }
 
     #[test]
     fn restore_survives_windows_replace_events() {

@@ -226,6 +226,10 @@ Lost multiple files at once? Bad refactor that touched 80 files? Accidentally de
 
 ### Notes & Search
 
+The file history camera, the file tree's **Save a version now** action and **Back up folder** open one optional note prompt before saving. Submit a blank note to save without one, or cancel to skip capture. A duplicate or failed capture leaves earlier notes intact. Edit a note later on its file version or folder point. Automatic and pre-restore captures never prompt.
+
+在文件历史中点击相机、在文件树右键选择 **立即保存版本**，或点击 **备份整目录**，都会先弹出一次可选备注框。留空可直接创建，取消则不创建。去重或失败不会改动旧备注。事后仍可为指定文件版本或目录节点添加、修改和移除备注。自动备份及恢复前保护不会弹框。
+
 Attach plain-text notes to any **file** or any **snapshot**:
 
 - *"This was working before the refactor"*

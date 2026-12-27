@@ -20,10 +20,15 @@ const points = ['manual','change','legacy','interval'].map((source, i) => ({
   source, createdAt: 1700000000000 - i * 1000, id: 8 - i, excluded: i === 3 ? 1 : 0,
   oversized: 0, entries: [{path:'file-'+i, kind:'modified', size:18, directory:false},...changes]
 }));
+const versions = points.slice(0,3).map((p,i)=>({...p, fileId:2, sizeBytes:1, deltaBytes:1,
+  note:i===0?'previous note':null}));
+window.callbacks = {};
+const handlers = {};
+let seq = 0;
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener(){}};
 window.__TAURI_INTERNALS__ = {
   metadata: {currentWindow:{label:'main'}, currentWebview:{label:'main'}},
-  transformCallback: () => 1, unregisterCallback() {},
+  transformCallback: fn => {handlers[++seq]=fn; return seq;}, unregisterCallback() {},
   invoke: async (cmd, args) => {
     calls.push({cmd,args});
     switch(cmd) {
@@ -33,14 +38,26 @@ window.__TAURI_INTERNALS__ = {
       case 'list_folders': return [{id:1, path:'synthetic/watched',displayName:'Fixture',
         config:{trigger:{type:'OnChange'},retention:{type:'KeepLast',count:10},ignoreGlobs:[]}}];
       case 'list_files': return [{id:2,folderId:1,relPath:'sample.txt',snapshotCount:3,lastSnapshotAt:1700000000000}];
-      case 'list_snapshots': return points.slice(0,3).map(p=>({...p, fileId:2,sizeBytes:1,deltaBytes:1}));
+      case 'plugin:event|listen': callbacks[args.event]=handlers[args.handler]; return args.handler;
+      case 'list_snapshots': return structuredClone(versions);
+      case 'trigger_manual_snapshot': {
+        const row = {...versions[0], id:versions[0].id+1, note:args.note};
+        versions.unshift(row);
+        return structuredClone(row);
+      }
+      case 'set_snapshot_note': versions.find(v=>v.id===args.id).note=args.note; return;
       case 'preview_diff': return { is_binary:false, too_large:false, lines:[] };
-      case 'folder_timeline': return {points,unavailable:1};
+      case 'folder_timeline': return {points:structuredClone(points),unavailable:1};
       case 'plugin:dialog|open': return 'synthetic/empty';
       case 'preview_folder': return {destination:args.request.destination || 'synthetic/watched',
         token:'preview-'+args.request.pointId,changes,currentExcluded:0,currentUnavailable:false};
       case 'restore_folder': return args.confirmInPlace ? 'synthetic/rollback/originals' : null;
-      case 'capture_folder': return null;
+      case 'capture_folder':
+        if (args.note === 'fault') throw 'note fault';
+        if (points.length > 4) return null;
+        points.unshift({...points[0],id:9,note:args.note});
+        return 9;
+      case 'set_folder_point_note': points.find(p=>p.id===args.pointId).note=args.note; return;
       default: return [];
     }
   }
@@ -69,6 +86,39 @@ def run(page):
     for i, label in enumerate(["Manual", "Automatic", "Unknown source"]):
         expect(versions.nth(i)).to_contain_text(label)
         expect(versions.nth(i)).to_contain_text("Single file")
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_have_count(0)
+    page.get_by_text("Edit note", exact=True).click()
+    page.locator("textarea:visible").fill("edited before")
+    page.locator("textarea:visible").press("Control+Enter")
+    expect(versions.nth(0)).to_contain_text("edited before")
+    save = page.get_by_role("button", name="Save a version now", exact=True)
+    save.click()
+    expect(dialog).to_have_count(1)
+    expect(dialog).to_contain_text("sample.txt")
+    dialog.locator("textarea").fill("cancelled")
+    dialog.get_by_text("Cancel", exact=True).click()
+    expect(dialog).to_have_count(0)
+    assert not page.evaluate("calls.some(c=>c.cmd==='trigger_manual_snapshot')")
+    save.click()
+    expect(dialog.locator("textarea")).to_have_value("")
+    dialog.locator("textarea").fill("  launch  ")
+    if getenv("ZFTM_UI_EVIDENCE"):
+        page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / "note-en.png")
+    dialog.get_by_text("Create snapshot").click()
+    expect(dialog).to_have_count(0)
+    expect(versions.nth(0)).to_contain_text("launch")
+    page.get_by_role("treeitem").first.click(button="right")
+    page.get_by_role("menuitem", name="Save a version now").click()
+    expect(dialog).to_have_count(1)
+    dialog.get_by_text("Create snapshot").click()
+    expect(dialog).to_have_count(0)
+    expect(versions).to_have_count(5)
+    expect(versions.nth(2)).to_contain_text("edited before")
+    assert page.evaluate("calls.filter(c=>c.cmd==='trigger_manual_snapshot').map(c=>c.args)") == [
+        dict(fileId=2, expectedPath="sample.txt", note="launch"), dict(fileId=2, expectedPath="sample.txt", note=None)]
+    page.evaluate("callbacks['snapshot:created']({payload:{folder_id:1,file_id:2,snapshot_id:10}})")
+    expect(dialog).to_have_count(0)
     page.locator('[data-value="timeline"]').click()
     rail = page.locator("[data-folder-rail]")
     nodes = rail.get_by_role("button")
@@ -92,7 +142,6 @@ def run(page):
     expect(nodes.nth(1)).to_have_attribute("aria-current", "true")
     expect(nodes.nth(0)).to_contain_text("手动")
     expect(nodes.nth(2)).to_contain_text("来源未知")
-    dialog = page.get_by_role("dialog")
     page.get_by_text("预览原位恢复").click()
     expect(dialog.get_by_text("new.txt", exact=True)).to_be_visible()
     expect(dialog.get_by_text("old/empty/", exact=True)).to_be_visible()
@@ -119,10 +168,35 @@ def run(page):
         dict(request=dict(folderId=1, pointId=7, destination=None), token="preview-7", confirmInPlace=True),
         dict(request=dict(folderId=1, pointId=5, destination="synthetic/empty"), token="preview-5", confirmInPlace=False)
     ], calls
-    page.get_by_text("备份整目录", exact=True).click()
+    trigger = page.get_by_text("备份整目录", exact=True)
+    trigger.click()
+    expect(dialog).to_have_count(1)
+    dialog.locator("textarea").fill("取消")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    assert not page.evaluate("calls.some(c=>c.cmd==='capture_folder')")
+    trigger.click()
+    dialog.locator("textarea").fill("  目录备注  ")
+    if getenv("ZFTM_UI_EVIDENCE"):
+        page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / "note-zh.png")
+    dialog.get_by_text("创建快照").click()
+    expect(nodes.nth(0)).to_contain_text("目录备注")
+    page.get_by_text("编辑备注", exact=True).click()
+    page.locator("textarea:visible").fill("已编辑")
+    page.locator("textarea:visible").press("Control+Enter")
+    expect(nodes.nth(0)).to_contain_text("已编辑")
+    trigger.click()
+    dialog.get_by_text("创建快照").click()
     expect(page.get_by_text("备份范围内的路径和内容没有变化。")).to_be_visible()
+    trigger.click()
+    dialog.locator("textarea").fill("fault")
+    dialog.get_by_text("创建快照").click()
+    expect(page.get_by_role("alert")).to_contain_text("note fault")
+    expect(nodes.nth(0)).to_contain_text("已编辑")
+    assert page.evaluate("calls.filter(c=>c.cmd==='capture_folder').map(c=>c.args.note)") == ["目录备注", None, "fault"]
     assert not errors, errors
     print("PASS file and folder sources, wheel, language switch, preview, cancel, confirmation, export, dedup")
+    print("PASS manual note prompts, context menu, blank, cancellation, automatic event, editing, failure")
 
 
 if __name__ == "__main__":

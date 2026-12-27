@@ -34,9 +34,11 @@ pub fn list_snapshots(file_id: i64, state: State<AppState>) -> Result<Vec<Snapsh
 }
 
 #[tauri::command]
-pub async fn trigger_manual_snapshot(
+pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
     file_id: i64,
-    app: AppHandle,
+    expected_path: Option<String>,
+    note: Option<String>,
+    app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<Snapshot, String> {
     let (folder_id, abs_path, rel_path, config) = {
@@ -44,6 +46,9 @@ pub async fn trigger_manual_snapshot(
         let file = repo::get_file_by_id(&conn, file_id)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("File {file_id} not found"))?;
+        if expected_path.as_deref().is_some_and(|expected| expected != file.rel_path) {
+            return Err("Folder changed during operation".into());
+        }
         let folder = repo::get_folder(&conn, file.folder_id)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("Folder {} not found", file.folder_id))?;
@@ -55,9 +60,9 @@ pub async fn trigger_manual_snapshot(
     let cas = state.cas.clone();
 
     tokio::task::spawn_blocking(move || {
-        supervisor::snapshot_file(
+        supervisor::snapshot_file_inner(
             folder_id, &abs_path, &rel_path, &config, &db, &cas, &app,
-            true, "manual",
+            false, "manual", false, Some((file_id, note.as_deref())),
         )
         .map_err(|e| e.to_string())
     })

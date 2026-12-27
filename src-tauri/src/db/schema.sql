@@ -62,6 +62,12 @@ CREATE TABLE IF NOT EXISTS folder_points (
 );
 CREATE INDEX IF NOT EXISTS idx_folder_points ON folder_points(folder_id, id DESC);
 
+-- Editable metadata stays outside the immutable manifest checksum.
+CREATE TABLE IF NOT EXISTS folder_point_notes (
+    point_id INTEGER PRIMARY KEY REFERENCES folder_points(id) ON DELETE CASCADE,
+    note TEXT NOT NULL
+);
+
 -- One pin per distinct object in a point, even when multiple paths share it.
 CREATE TABLE IF NOT EXISTS point_objects (
     point_id INTEGER NOT NULL REFERENCES folder_points(id) ON DELETE CASCADE,

@@ -255,6 +255,7 @@ pub fn run() {
             commands::snapshots::trigger_manual_snapshot,
             commands::timeline::folder_timeline,
             commands::timeline::capture_folder,
+            commands::timeline::set_folder_point_note,
             commands::timeline::preview_folder,
             commands::timeline::restore_folder,
             commands::snapshots::run_gc,

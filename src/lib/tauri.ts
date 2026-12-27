@@ -60,8 +60,8 @@ export async function listSnapshots(fileId: number): Promise<Snapshot[]> {
   return invoke('list_snapshots', { fileId });
 }
 
-export async function triggerManualSnapshot(fileId: number): Promise<Snapshot> {
-  return invoke('trigger_manual_snapshot', { fileId });
+export async function triggerManualSnapshot(file: FileEntry, note: string | null): Promise<Snapshot> {
+  return invoke('trigger_manual_snapshot', { fileId: file.id, expectedPath: file.relPath, note });
 }
 
 export async function previewDiff(

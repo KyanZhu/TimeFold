@@ -10,6 +10,7 @@ export interface FolderPoint {
   id: number;
   createdAt: number;
   source: string;
+  note: string | null;
   excluded: number;
   oversized: number;
   entries: Change[];
@@ -29,7 +30,9 @@ export interface FolderPreview {
 
 export const timeline = (folderId: number) =>
   invoke<{ points: FolderPoint[]; unavailable: number }>('folder_timeline', { folderId });
-export const capture = (folderId: number) => invoke<number | null>('capture_folder', { folderId });
+export const capture = (folderId: number, note: string | null) => invoke<number | null>('capture_folder', { folderId, note });
+export const setFolderNote = (folderId: number, pointId: number, note: string | null) =>
+  invoke<void>('set_folder_point_note', { folderId, pointId, note });
 export const preview = (request: FolderRequest) => invoke<FolderPreview>('preview_folder', { request });
 export const restore = (request: FolderRequest, token: string, confirmInPlace: boolean) =>
   invoke<string | null>('restore_folder', { request, token, confirmInPlace });

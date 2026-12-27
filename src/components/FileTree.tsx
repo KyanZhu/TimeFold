@@ -153,7 +153,7 @@ export function FileTree({ folderId, files, filter, selectedId, onSelect }: Prop
 
   function fileMenu(e: React.MouseEvent, f: FileEntry) {
     openMenu(e, [
-      { label: tr('saveAVersionNow'), icon: <Camera size={14} />, onClick: () => snapshot.mutate(f.id, { onSuccess: () => toast('success', tr('savedAVersionOf', f.relPath.split('/').pop())) }) },
+      { label: tr('saveAVersionNow'), icon: <Camera size={14} />, onClick: () => snapshot.request(f) },
       {
         label: f.noAutoSnapshot ? tr('resumeAutomaticVersions') : tr('pauseAutomaticVersions'),
         icon: f.noAutoSnapshot ? <Play size={14} /> : <Pause size={14} />,

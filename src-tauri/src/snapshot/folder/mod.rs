@@ -116,6 +116,7 @@ pub struct Point {
     id: i64,
     created_at: i64,
     source: String,
+    note: Option<String>,
     excluded: u64,
     oversized: u64,
     entries: Vec<Change>,
@@ -186,6 +187,13 @@ fn read_point(
             id,
             created_at: at,
             source,
+            note: db
+                .query_row(
+                    "SELECT note FROM folder_point_notes WHERE point_id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?,
             excluded: tree.excluded,
             oversized: tree.oversized,
             entries: Vec::new(),
@@ -246,7 +254,42 @@ pub fn capture(
     folder_id: i64,
     source: &str,
 ) -> Result<Option<i64>, AppError> {
-    capture_checked(db, cas, folder_id, source, || {})
+    capture_checked(db, cas, folder_id, source, None, || {})
+}
+
+pub fn capture_manual(
+    db: &Connection,
+    cas: &CasStore,
+    folder_id: i64,
+    note: Option<&str>,
+) -> Result<Option<i64>, AppError> {
+    capture_checked(db, cas, folder_id, "manual", note, || {})
+}
+
+pub fn set_note(
+    db: &Connection,
+    folder_id: i64,
+    id: i64,
+    note: Option<&str>,
+) -> Result<(), AppError> {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM folder_points WHERE id=? AND folder_id=?)",
+        params![id, folder_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(error("Invalid folder manifest"));
+    }
+    if let Some(value) = note.map(str::trim).filter(|s| !s.is_empty()) {
+        db.execute(
+            "INSERT INTO folder_point_notes(point_id,note) VALUES(?,?)
+            ON CONFLICT(point_id) DO UPDATE SET note=excluded.note",
+            params![id, value],
+        )?;
+    } else {
+        db.execute("DELETE FROM folder_point_notes WHERE point_id=?", [id])?;
+    }
+    Ok(())
 }
 
 fn capture_checked(
@@ -254,6 +297,7 @@ fn capture_checked(
     cas: &CasStore,
     folder_id: i64,
     source: &str,
+    note: Option<&str>,
     before_recheck: impl FnOnce(),
 ) -> Result<Option<i64>, AppError> {
     let f = folder(db, folder_id)?;
@@ -335,6 +379,9 @@ fn capture_checked(
         let mut pin = tx.prepare("INSERT INTO point_objects VALUES(?,?)")?;
         for h in objects {
             pin.execute(params![id, h])?;
+        }
+        if note.is_some() {
+            set_note(&tx, folder_id, id, note)?;
         }
         Some(id)
     };

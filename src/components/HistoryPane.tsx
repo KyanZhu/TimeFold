@@ -308,10 +308,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
         <IconButton
           label={tr('saveAVersionNow')}
           disabled={manualSnap.isPending}
-          onClick={() => manualSnap.mutate(file.id, {
-            onSuccess: () => toast('success', tr('savedAVersionOf', name)),
-            onError: (e) => toast('error', diagnostic(e)),
-          })}
+          onClick={() => manualSnap.request(file)}
         >
           <Camera size={16} />
         </IconButton>
