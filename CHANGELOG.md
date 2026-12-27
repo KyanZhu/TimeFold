@@ -3,6 +3,13 @@
 All notable changes to ZFileTimeMachine are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-27
+
+### Fixed
+
+- Single-file and bulk restores verify the selected version before writing. With protection enabled, they skip any existing file whose current contents can't be recovered from a verified backup.
+- Bulk previews now flag missing or damaged versions and honor the export option to skip existing files. Checking write access preserves any existing `.zftm_probe` file.
+
 ## [0.3.0] — 2026-11-25
 
 A redesign of the whole app. Every screen, dialog and menu is new, the folder view is built around a file's history instead of a list, and a few things that were only possible through the config before now have controls. How files are watched and stored is unchanged, so your existing history carries over as it is.
