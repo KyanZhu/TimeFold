@@ -98,7 +98,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
   const busy = picking || addFolder.isPending;
 
   return (
-    <Sheet open={open} onClose={onComplete} width={620} label={tr('welcomeToZFileTimeMachine')} dismissible={!busy}>
+    <Sheet open={open} onClose={onComplete} width={620} label={tr('welcomeToTimeFold')} dismissible={!busy}>
       <div ref={frameRef} className="overflow-hidden">
         <div ref={innerRef} className="px-8 pt-7 pb-7">
           {step !== 'welcome' && (
@@ -118,7 +118,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 <img src={logoUrl} alt="" draggable={false} className="relative w-20 h-20 drop-shadow-[0_10px_18px_hsl(var(--shadow)/0.45)]" />
               </div>
               <SplitText
-                text={tr('welcomeToZFileTimeMachine')}
+                text={tr('welcomeToTimeFold')}
                 tag="h1"
                 className="text-2xl font-semibold tracking-tight"
                 splitType="words"
@@ -242,7 +242,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                   : tr('addAFolderFromTheSidebar')}
               </p>
               <Button variant="primary" size="lg" className="mt-7 w-full" onClick={finish} trailing={<ArrowRight size={15} />} data-autofocus>
-                {addedFolder ? tr('open', addedFolder.displayName) : tr('startUsingZFileTimeMachine')}
+                {addedFolder ? tr('open', addedFolder.displayName) : tr('startUsingTimeFold')}
               </Button>
             </div>
           )}

@@ -8,6 +8,20 @@ const catalog = async (name) => JSON.parse(await readFile(new URL('../src/locale
 const en = await catalog('en');
 const cn = await catalog('zh-CN');
 
+test('TimeFold keeps one desktop identity and matching window titles and icons', async () => {
+  const file = (name) => readFile(new URL('../' + name, import.meta.url));
+  const config = JSON.parse(await file('src-tauri/tauri.conf.json'));
+  assert.equal(config.productName, 'TimeFold');
+  assert.equal(config.identifier, 'com.zfiletimemachine.app');
+  assert.equal(config.version, JSON.parse(await file('package.json')).version);
+  for (const suffix of ['', '.windows', '.macos']) {
+    const platform = JSON.parse(await file('src-tauri/tauri' + suffix + '.conf.json'));
+    assert.equal(platform.app.windows[0].title, config.productName);
+  }
+  assert.deepEqual(await file('src/assets/logo.png'), await file('src-tauri/icons/icon.png'));
+  for (const icon of config.bundle.icon) assert.ok((await file('src-tauri/' + icon)).length);
+});
+
 test('local catalogs contain the same nonempty keys and numbered placeholders', () => {
   assert.deepEqual(Object.keys(cn).sort(), Object.keys(en).sort());
   const slots = (text) => (text.match(/\{\d+\}/g) ?? []).sort();
@@ -20,8 +34,11 @@ test('local catalogs contain the same nonempty keys and numbered placeholders', 
 test('About distinguishes the fork maintainer from the original author in both languages', () => {
   for (const messages of [en, cn]) {
     assert.equal(messages.forkBadge, 'Fork');
-    for (const key of ['trayOpen', 'trayQuit', 'welcomeToZFileTimeMachine', 'forkAttribution']) {
+    for (const key of ['trayOpen', 'trayQuit', 'welcomeToTimeFold', 'startUsingTimeFold', 'forkAttribution']) {
       assert.match(messages[key], /TimeFold/);
+    }
+    for (const [key, text] of Object.entries(messages)) {
+      if (key !== 'forkAttribution') assert.doesNotMatch(text, /ZFileTimeMachine|ZFTM|\bB1\b/i, key);
     }
     assert.match(messages.forkMaintainer, /KyanZhu/);
     assert.match(messages.originalAuthor, /TheHolyOneZ/);

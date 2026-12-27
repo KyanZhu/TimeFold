@@ -12,6 +12,8 @@ pub mod diff;
 pub mod error;
 pub mod events;
 mod language;
+#[cfg(windows)]
+mod login;
 pub mod rename;
 pub mod snapshot;
 mod storage;
@@ -46,7 +48,7 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "zfiletimemachine=info".into()),
+                .unwrap_or_else(|_| "timefold_lib=info".into()),
         )
         .init();
 
@@ -70,12 +72,26 @@ pub fn run() {
                 responder.respond(commands::snapshots::snapshot_image_response(state.as_deref(), &path));
             });
         })
-        .plugin(tauri_plugin_dialog::init())
-        // Keep the existing login item key across the display-name change.
-        .plugin(tauri_plugin_autostart::Builder::new()
-            .app_name("ZFileTimeMachine")
+        .plugin(tauri_plugin_dialog::init());
+    // The plugin derives both the file and the display name from this key.
+    #[cfg(not(windows))]
+    let builder = {
+        #[cfg(target_os = "macos")]
+        let legacy = "Library/LaunchAgents/ZFileTimeMachine.plist";
+        #[cfg(not(target_os = "macos"))]
+        let legacy = ".config/autostart/ZFileTimeMachine.desktop";
+        let name = match directories::BaseDirs::new()
+            .and_then(|dirs| dirs.home_dir().join(legacy).try_exists().ok())
+        {
+            Some(false) => "TimeFold",
+            _ => "ZFileTimeMachine",
+        };
+        builder.plugin(tauri_plugin_autostart::Builder::new()
+            .app_name(name)
             .arg("--hidden")
             .build())
+    };
+    let builder = builder
         .setup(|app| {
             {
                 let paths = app.path();
@@ -156,6 +172,12 @@ pub fn run() {
                 }
             }
 
+            #[cfg(windows)]
+            if !cfg!(debug_assertions) {
+                if let Err(error) = login::refresh() {
+                    tracing::warn!("Could not refresh the TimeFold login item: {error}");
+                }
+            }
             storage::launch(app.handle().clone());
             Ok(())
         })

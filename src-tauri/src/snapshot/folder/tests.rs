@@ -546,7 +546,7 @@ fn locked_original_rolls_back_earlier_moves() {
         .open(f.root.join("z"))
         .unwrap();
     let err = restore(&f.db, &f.cas, &req, &p.token, true).unwrap_err();
-    assert!(err.to_string().contains("ZFTM-rollback"));
+    assert!(err.to_string().contains("TimeFold-rollback"));
     check(
         &f.root,
         &expected([("a", Some(b"first")), ("z", Some(b"locked"))]),

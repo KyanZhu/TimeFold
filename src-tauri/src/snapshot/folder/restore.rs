@@ -376,7 +376,7 @@ pub fn restore(
     let current = current.unwrap();
     let parent = dest.parent().unwrap();
     let work = parent.join(format!(
-        "ZFTM-rollback-{}-{}",
+        "TimeFold-rollback-{}-{}",
         repo::now_unix(),
         req.point_id
     ));

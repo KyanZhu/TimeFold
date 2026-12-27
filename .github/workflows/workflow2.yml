@@ -1,4 +1,4 @@
-name: Build ZFileTimeMachine Artifacts
+name: Build TimeFold Artifacts
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: artifacts-linux
+          name: TimeFold-linux
           path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
           if-no-files-found: error
 
@@ -88,7 +88,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: artifacts-windows
+          name: TimeFold-windows
           path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
           if-no-files-found: error
 
@@ -126,7 +126,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: artifacts-macos-arm
+          name: TimeFold-macos-arm
           path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
           if-no-files-found: error
 
@@ -164,7 +164,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: artifacts-macos-intel
+          name: TimeFold-macos-intel
           path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
           if-no-files-found: error
 

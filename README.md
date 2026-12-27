@@ -204,12 +204,12 @@ On the **Files** tab, choose **Folder snapshot** for a manual capture. Automatic
 - A folder manifest records relative paths, directories including empty ones, file lengths and SHA-256 digests. Two scans must agree. Each point pins its own objects in the shared store. Retention runs at capture time independently of per-file history. Watching a large tree can delay other database operations. Close writers before capture or recovery. A double scan cannot provide filesystem-level isolation.
 - **Partial folder snapshot** means exclusions, depth or size limits, or manual-only paths in automatic scans left gaps. Only the saved subset can be exported. Missing or damaged manifests, pins or content invalidate the point. Unreadable entries, unsafe names and links can prevent capture. This format covers ordinary file bytes and paths, excluding permissions, timestamps, alternate streams and link relationships.
 - Prefer **Preview export to empty folder**. Choose an existing empty directory outside all watched folders and app storage. The preview compares the point with the watched folder where available. Export uses exclusive creation, then verifies paths and bytes. If interrupted, preserve the partial export and retry in another empty directory.
-- For a complete tree, **Preview in place** requires a separate confirmation. The app verifies a staged tree, moves the originals (including later additions) into a sibling `ZFTM-rollback-*/originals`, checks them, then installs and checks the chosen tree. It attempts to undo failed moves without overwriting conflicts. Keep the rollback directory until you have checked the result. These moves are not a single atomic operation.
+- For a complete tree, **Preview in place** requires a separate confirmation. The app verifies a staged tree, moves the originals (including later additions) into a sibling `TimeFold-rollback-*/originals`, checks them, then installs and checks the chosen tree. It attempts to undo failed moves without overwriting conflicts. Keep the rollback directory until you have checked the result. Older builds used `ZFTM-rollback-*/originals`. These moves are not a single atomic operation.
 - To undo a completed restore, stop monitoring and close writers, set the restored contents aside, then move the contents of `originals` back into the empty watched folder. After an interruption keep all three locations, including `staging`. Compare the paths and hashes in `recovery.json` before moving anything. Never merge over conflicting files.
 
 在 **文件** 页点击 **文件夹快照** 可手动保存。自动监控会在启动、变更合并后或定时扫描时记录变化。在 **目录时间轴** 右侧滚动、拖动滑块或点选记录，可逐条查看文件版本和文件夹快照。日期定位到当天最新记录。单文件记录仅显示当时已知的路径，不能用来恢复整个文件夹。记录的是普通文件内容和目录结构，含空目录，不包含权限、时间戳、备用数据流或链接关系。大目录的两次扫描可能让其他操作等待，备份或恢复前请先关闭写入程序。
 
-优先将选定时点导出到监控范围外的空目录。含排除项或超限文件的记录仅可导出已保存部分。原位恢复需要额外确认，当前全部原件会移到同级 `ZFTM-rollback-*/originals`。回退时先暂停监控、关闭写入程序，将恢复后的内容另存，再将原件移回空监控目录。多次移动并非原子操作。如中断，请保留监控目录、`originals` 和 `staging`，对照 `recovery.json` 核对路径和哈希，避免覆盖冲突文件。
+优先将选定时点导出到监控范围外的空目录。含排除项或超限文件的记录仅可导出已保存部分。原位恢复需要额外确认，当前全部原件会移到同级 `TimeFold-rollback-*/originals`（旧版为 `ZFTM-rollback-*/originals`）。回退时先暂停监控、关闭写入程序，将恢复后的内容另存，再将原件移回空监控目录。多次移动并非原子操作。如中断，请保留监控目录、`originals` 和 `staging`，对照 `recovery.json` 核对路径和哈希，避免覆盖冲突文件。
 
 ### Bulk Recovery
 
@@ -379,6 +379,12 @@ App-wide:
 - Free unused space, remove empty file entries, and check the history for damage
 - The self-test
 
+### Upgrading a portable copy
+
+Quit the running copy from the tray first. Put the new executable in its permanent location and update any shortcuts or pins you created to target that file. Open it once manually. On Windows, a release build updates a recognized login command in the same directory, keeping the existing value name and Windows startup approval. It never adds a login item on launch.
+
+If you moved the app to a different directory or renamed it yourself, turn **Start with your computer** off, save, then turn it back on and save if desired. Do the same on macOS and Linux if the executable path changed. Avoid adding a separate startup shortcut. The application identifier stays unchanged so upgrades share one running instance and the same WebView preferences.
+
 ---
 
 ## Project Layout
@@ -487,6 +493,9 @@ pnpm install
 
 # Run in development mode with hot reload
 pnpm tauri dev
+
+# Compile without an installer (Windows output is target/release/TimeFold.exe under src-tauri)
+pnpm tauri build --no-bundle
 
 # Build a production release package
 pnpm tauri build

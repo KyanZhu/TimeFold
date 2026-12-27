@@ -75,7 +75,7 @@ export function useLiveEvents() {
       }),
 
       events.onError((p) => {
-        console.error('[zftm]', p.code, p.message, p.context);
+        console.error('[TimeFold]', p.code, p.message, p.context);
         toast('error', diagnostic(p.message));
       }),
     ];
