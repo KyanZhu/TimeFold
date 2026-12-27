@@ -25,6 +25,8 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
         latest:1798372800000, recovery:['offline','conflict'].includes(window.mode),
         conflict:window.mode==='conflict' ? {generations:[2,2]} : undefined, digest:'approved', identity:['original']};
     case 'storage_ready':
+      if (window.mode === 'blank') throw 'storageWalIndexBlank|TFW1 w=16512 s=32768 p=4096 i=-1 f=4 c=4 b=0';
+      if (window.mode === 'absent') throw 'storageWalIndexAbsent|TFW1 w=16512 s=-1 p=4096 i=-1 f=4 c=4 b=0';
       if (window.mode === 'conflict') throw 'storageConflict:\nD:\\TimeFold\\data\nD:\\Fixture\\ZFileTimeMachine\\data';
       if (window.mode === 'offline') throw source.path + ' (offline)';
       if (window.mode === 'success') return {source:source.path,target:target.path,selection:true,error:null};
@@ -90,6 +92,16 @@ def verify(browser, zh):
     assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.digest)") == ["approved"]
     assert not page.evaluate("calls.some(c=>c.cmd==='migrate_storage')")
     page.set_viewport_size({"width": 650, "height": 480})
+    for mode, reason in [
+        ("blank", "SHM 索引为空" if zh else "The SHM index is empty"),
+        ("absent", "缺少配套的 SHM" if zh else "no matching SHM index"),
+    ]:
+        page.goto("https://fixture.invalid/index.html?" + mode)
+        expect(page.get_by_text(reason, exact=False)).to_be_visible()
+        expect(page.get_by_text("临时副本中合并 4 帧" if zh else "applied 4 WAL frames", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="复制诊断码" if zh else "Copy diagnostic code")).to_be_visible()
+        assert not page.evaluate("calls.some(c=>['select_library','preview_library','storage_paths','list_folders','migrate_storage'].includes(c.cmd))")
+        screenshot(page, f"{mode}-{lang}")
     for mode in ["success", "offline", "conflict"]:
         page.goto("https://fixture.invalid/settings?" + mode)
         if mode == "success":
@@ -152,7 +164,7 @@ def verify(browser, zh):
                 expect(dialog).to_contain_text("离线" if zh else "offline")
     assert not errors, errors
     page.close()
-    print("PASS", lang, "storage, cancel, invalid, confirm, active path, recovery, conflict")
+    print("PASS", lang, "onboarding, settings, legacy preview, cancel, invalid, confirm, active path, blank and absent SHM, read-only recovery, conflict")
 
 
 if __name__ == "__main__":

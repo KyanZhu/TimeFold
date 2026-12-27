@@ -553,6 +553,60 @@ fn committed_wal_change_invalidates_preview() {
 }
 
 #[test]
+fn direct_startup_reopens_proven_history_with_an_interrupted_index_update() {
+    for mode in ["edge", "reuse-split"] {
+        let (_tmp, local, old, new) = dual();
+        assert!(writer(&new, mode).status().unwrap().success());
+        let sizes = ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"]
+            .map(|name| fs::metadata(new.join(name)).unwrap().len());
+        assert_eq!(sizes, [2117632, 4169472, 32768]);
+        let (count, note, name, bytes) = if mode == "edge" {
+            let shm = new.join("db.sqlite-shm");
+            let mut index = fs::read(&shm).unwrap();
+            index[40] ^= 1;
+            fs::write(shm, index).unwrap();
+            (2, "last", "data.bin", b"latest\x00\xff".as_slice())
+        } else {
+            index_tests::split(&new, false);
+            (1, "point note", "test.bin", b"history\x00\xff".as_slice())
+        };
+        let untouched = contents(old.parent().unwrap());
+        for pass in 0..3 {
+            let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+            assert!(s.at_default() && notice.is_none());
+            assert_eq!(s.record.active.path, new);
+            assert!(!choice_dir(&new).exists());
+            let watched = repo::monitored_folders(&db).unwrap();
+            assert_eq!(watched.len(), 1);
+            let id = watched[0].id;
+            let file = repo::list_files(&db, id, false).unwrap().remove(0);
+            let versions = repo::list_snapshots(&db, file.id).unwrap();
+            assert_eq!(versions.len(), count);
+            let cas = CasStore::managed(s.record.active.clone());
+            assert_eq!(cas.get_verified(&versions[0].content_hash).unwrap(), bytes);
+            if mode == "reuse-split" {
+                assert_eq!(file.note.as_deref(), Some("file note"));
+                assert_eq!(versions[0].note.as_deref(), Some("version note"));
+            }
+            let timeline = serde_json::to_value(folder::timeline(&db, &cas, id).unwrap()).unwrap();
+            assert_eq!(timeline["points"].as_array().unwrap().len(), count);
+            assert_eq!(timeline["points"][0]["note"], note);
+            let out = tempfile::tempdir().unwrap();
+            let req = folder::Request {
+                folder_id: id,
+                point_id: timeline["points"][0]["id"].as_i64().unwrap(),
+                destination: Some(out.path().to_str().unwrap().into()),
+            };
+            let preview = folder::preview(&db, &cas, &req).unwrap();
+            folder::restore(&db, &cas, &req, &preview.token, false).unwrap();
+            assert_eq!(fs::read(out.path().join(name)).unwrap(), bytes);
+            assert_eq!(untouched, contents(old.parent().unwrap()));
+            println!("{mode} {sizes:?} pass={pass} versions={count} points={count} latest note={note} restored");
+        }
+    }
+}
+
+#[test]
 fn automatic_default_verifies_journals_before_opening_either_library() {
     for mode in ["abrupt", "rollback", "spilled", "orphan"] {
         let (_tmp, local, old, new) = dual();

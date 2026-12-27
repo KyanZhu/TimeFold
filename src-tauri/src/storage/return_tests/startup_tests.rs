@@ -35,7 +35,7 @@ fn startup_journal_writer() {
 }
 
 #[cfg(windows)]
-fn assert_unproven_start_rejected(mode: &str) {
+fn assert_unproven_start_rejected(mode: &str, missing: bool) {
     use sha2::{Digest, Sha256};
     use std::process::Command;
     // Independent SQLite check on a copy: integrity alone cannot tell an
@@ -135,7 +135,13 @@ fn assert_unproven_start_rejected(mode: &str) {
         .unwrap()
         .set_len(16512)
         .unwrap();
-    fs::write(target.join("db.sqlite-shm"), [0; 32768]).unwrap();
+    let expected = if missing {
+        fs::remove_file(target.join("db.sqlite-shm")).unwrap();
+        "storageWalIndexAbsent"
+    } else {
+        fs::write(target.join("db.sqlite-shm"), [0; 32768]).unwrap();
+        "storageWalIndexBlank"
+    };
     assert_eq!(counts(&target), (0, 0, 0, 1));
     evidence(&target, "truncated");
     let before = contents(&local);
@@ -171,7 +177,10 @@ fn assert_unproven_start_rejected(mode: &str) {
         Err(error) => {
             println!("{mode}: blocked {error}, no connection for watchers");
             evidence(&target, "after rejection");
-            assert!(error.to_string().starts_with("storageWal"), "{error}");
+            assert!(
+                error.to_string().starts_with(&format!("{expected}|TFW1 ")),
+                "{error}"
+            );
             assert_eq!(before, contents(&local));
             assert!(Storage::discover(&old, &local).is_err());
             assert_eq!(before, contents(&local));
@@ -182,19 +191,37 @@ fn assert_unproven_start_rejected(mode: &str) {
 #[cfg(windows)]
 #[test]
 fn truncated_wal_zero_index_blocks_default() {
-    assert_unproven_start_rejected("default");
+    assert_unproven_start_rejected("default", false);
 }
 
 #[cfg(windows)]
 #[test]
 fn truncated_wal_zero_index_blocks_migrated() {
-    assert_unproven_start_rejected("custom");
+    assert_unproven_start_rejected("custom", false);
 }
 
 #[cfg(windows)]
 #[test]
 fn truncated_wal_zero_index_blocks_selected() {
-    assert_unproven_start_rejected("legacy");
+    assert_unproven_start_rejected("legacy", false);
+}
+
+#[cfg(windows)]
+#[test]
+fn truncated_wal_missing_index_blocks_default() {
+    assert_unproven_start_rejected("default", true);
+}
+
+#[cfg(windows)]
+#[test]
+fn truncated_wal_missing_index_blocks_migrated() {
+    assert_unproven_start_rejected("custom", true);
+}
+
+#[cfg(windows)]
+#[test]
+fn truncated_wal_missing_index_blocks_selected() {
+    assert_unproven_start_rejected("legacy", true);
 }
 
 #[test]
