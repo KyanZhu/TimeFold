@@ -18,6 +18,17 @@ import type {
 } from './types';
 
 
+export interface TrashPreview {
+  id: number; token: string; displayName: string; path: string; library: string;
+  files: number; versions: number; points: number; notes: number; activities: number;
+}
+export const restoreMonitoring = (id: number) => invoke<Folder>('restore_monitoring', { id });
+export const previewTrash = (id: number) => invoke<TrashPreview>('preview_trash', { id });
+// True means that metadata deletion committed but some objects still need cleanup.
+export const deleteTrash = (plan: TrashPreview) => invoke<boolean>('delete_trash', { plan });
+export const pendingTrash = () => invoke<boolean>('pending_trash');
+export const retryTrash = () => invoke<boolean>('retry_trash');
+
 interface Library { path: string; id: string; default: boolean }
 export interface LibrarySelection {
   source: Library; target: Library; recovery: boolean; conflict?: object;

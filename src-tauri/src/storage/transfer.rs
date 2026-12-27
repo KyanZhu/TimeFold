@@ -226,34 +226,7 @@ pub(super) fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
             "SELECT * FROM \"{}\" NOT INDEXED",
             name.replace('"', "\"\"")
         ))?;
-        let columns = stmt.column_count();
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            hash.update([0xfe]);
-            for i in 0..columns {
-                let value = row.get_ref(i)?;
-                match value {
-                    ValueRef::Null => hash.update([0]),
-                    ValueRef::Integer(n) => {
-                        hash.update([1]);
-                        hash.update(n.to_le_bytes());
-                    }
-                    ValueRef::Real(n) => {
-                        hash.update([2]);
-                        hash.update(n.to_le_bytes());
-                    }
-                    ValueRef::Text(s) | ValueRef::Blob(s) => {
-                        hash.update([if matches!(value, ValueRef::Text(_)) {
-                            3
-                        } else {
-                            4
-                        }]);
-                        hash.update((s.len() as u64).to_le_bytes());
-                        hash.update(s);
-                    }
-                }
-            }
-        }
+        hash_rows(&mut hash, &mut stmt, [])?;
     }
     Ok(hash.finalize().to_vec())
 }
@@ -355,4 +328,42 @@ pub(super) fn copy_verified(
     check_references(&dest, target, false)?;
     dest.execute_batch("PRAGMA synchronous=FULL;")?;
     Ok((dest, files))
+}
+
+pub(super) fn hash_rows(
+    hash: &mut Sha256,
+    stmt: &mut rusqlite::Statement,
+    params: impl rusqlite::Params,
+) -> Result<u64> {
+    let mut count = 0;
+    let columns = stmt.column_count();
+    let mut rows = stmt.query(params)?;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        hash.update([0xfe]);
+        for i in 0..columns {
+            let value = row.get_ref(i)?;
+            match value {
+                ValueRef::Null => hash.update([0]),
+                ValueRef::Integer(n) => {
+                    hash.update([1]);
+                    hash.update(n.to_le_bytes());
+                }
+                ValueRef::Real(n) => {
+                    hash.update([2]);
+                    hash.update(n.to_le_bytes());
+                }
+                ValueRef::Text(s) | ValueRef::Blob(s) => {
+                    hash.update([if matches!(value, ValueRef::Text(_)) {
+                        3
+                    } else {
+                        4
+                    }]);
+                    hash.update((s.len() as u64).to_le_bytes());
+                    hash.update(s);
+                }
+            }
+        }
+    }
+    Ok(count)
 }

@@ -202,8 +202,9 @@ pub fn insert_folder(
     let config_json = serde_json::to_string(config)?;
     let now = now_unix();
     conn.execute(
-        "INSERT INTO folders (path, display_name, config_json, active, created_at)
-         VALUES (?1, ?2, ?3, 1, ?4)",
+        "INSERT INTO folders (id, path, display_name, config_json, active, created_at)
+         VALUES (MAX(COALESCE((SELECT MAX(id) FROM folders),0),
+                     COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='trash.floor.folders'),0))+1, ?1, ?2, ?3, 1, ?4)",
         params![path, display_name, config_json, now],
     )?;
     let id = conn.last_insert_rowid();
@@ -302,8 +303,9 @@ pub fn upsert_file(
     last_modified: i64,
 ) -> Result<FileEntry, AppError> {
     conn.execute(
-        "INSERT INTO files (folder_id, rel_path, is_binary, current_hash, last_modified)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO files (id, folder_id, rel_path, is_binary, current_hash, last_modified)
+         VALUES (MAX(COALESCE((SELECT MAX(id) FROM files),0),
+                     COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='trash.floor.files'),0))+1, ?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(folder_id, rel_path) DO UPDATE SET
            is_binary = excluded.is_binary,
            current_hash = excluded.current_hash,
@@ -482,8 +484,9 @@ pub fn insert_snapshot(
 ) -> Result<Snapshot, AppError> {
     let now = now_unix();
     conn.execute(
-        "INSERT INTO snapshots (file_id, content_hash, size_bytes, delta_bytes, source, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO snapshots (id, file_id, content_hash, size_bytes, delta_bytes, source, created_at)
+         VALUES (MAX(COALESCE((SELECT MAX(id) FROM snapshots),0),
+                     COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='trash.floor.snapshots'),0))+1, ?1, ?2, ?3, ?4, ?5, ?6)",
         params![file_id, content_hash, size_bytes, delta_bytes, source, now],
     )?;
     let id = conn.last_insert_rowid();
@@ -874,8 +877,9 @@ pub fn insert_paused_file(
     last_modified: i64,
 ) -> Result<FileEntry, AppError> {
     conn.execute(
-        "INSERT INTO files (folder_id, rel_path, is_binary, current_hash, last_modified, no_auto_snapshot)
-         VALUES (?1, ?2, ?3, NULL, ?4, 1)
+        "INSERT INTO files (id, folder_id, rel_path, is_binary, current_hash, last_modified, no_auto_snapshot)
+         VALUES (MAX(COALESCE((SELECT MAX(id) FROM files),0),
+                     COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='trash.floor.files'),0))+1, ?1, ?2, ?3, NULL, ?4, 1)
          ON CONFLICT(folder_id, rel_path) DO UPDATE SET
            no_auto_snapshot = 1,
            deleted_at = NULL",

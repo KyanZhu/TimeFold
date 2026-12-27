@@ -55,8 +55,8 @@ def run(browser, zh):
     expect(confirm).to_be_disabled()
     dialog.get_by_role("button", name="重新读取位置" if zh else "Retry location").click()
     expect(dialog).to_contain_text(backup)
-    for term in (["原文件", "备注", "手动清理", "请勿直接删除"] if zh else
-                 ["Original files", "notes", "manual cleanup", "Do not delete"]):
+    for term in (["原文件", "备注", "回收站", "彻底删除备份"] if zh else
+                 ["Original files", "notes", "Trash", "Delete backups permanently"]):
         expect(dialog).to_contain_text(term)
     reveal = dialog.get_by_role("button", name="打开备份位置" if zh else "Open backup location")
     reveal.click()
@@ -88,8 +88,8 @@ def run(browser, zh):
     page.locator('[data-folder-id="3"]').click()
     archived.click()
     expect(page.get_by_text("已取消监控" if zh else "Unmonitored", exact=True)).to_be_visible()
-    for name in (["立即保存版本", "文件夹快照", "恢复监控", "暂停监控"] if zh else
-                 ["Save a version now", "Folder snapshot", "Resume watching", "Pause watching"]):
+    for name in (["立即保存版本", "文件夹快照", "暂停监控"] if zh else
+                 ["Save a version now", "Folder snapshot", "Pause watching"]):
         expect(page.get_by_role("button", name=name, exact=True)).to_have_count(0)
     version = page.locator("[data-version]").first
     expect(version).to_contain_text("previous note")

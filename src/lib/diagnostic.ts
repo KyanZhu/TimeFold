@@ -4,7 +4,7 @@ import en from '../locales/en.json';
 // These are the existing command and recovery response formats. Only parse
 // known envelopes. Paths, OS errors and hash diagnostics remain opaque.
 const keys = [
-  'noFileChanges',
+  'noFileChanges', 'trashStale', 'trashConflict',
   'unsafeFolder', 'invalidManifest', 'folderRace', 'zeroRetention', 'emptyTarget',
   'excludedTarget', 'confirmTarget', 'inspectRollback',
   'missingPin', 'missingPoint', 'destinationExists', 'readVersion', 'protection',

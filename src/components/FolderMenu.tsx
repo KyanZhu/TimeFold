@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Archive, FolderOpen, History, Pause, Play, Settings2 } from 'lucide-react';
+import { useTrashActions } from './Trash';
+import { Trash2, FolderOpen, History, Pause, Play, Settings2 } from 'lucide-react';
 import { useContextMenu } from '@/hooks/useContextMenu';
 import { useRemoveFolder, useToggleFolderPause } from '@/hooks/useFolders';
 import { useToast } from '@/context/ToastContext';
@@ -82,10 +83,15 @@ export function useFolderMenu() {
   const toggle = useToggleFolderPause();
   const { toast } = useToast();
   const { menu, open, close } = useContextMenu();
+  const trash = useTrashActions();
   const [pending, setPending] = useState<Folder>();
 
   function show(e: React.MouseEvent, folder: Folder) {
     const path = '/folder/' + folder.id;
+    if (folder.active === false) {
+      open(e, trash.items(folder));
+      return;
+    }
     open(e, [
       { label: tr('openLabel'), icon: <FolderOpen size={14} />, onClick: () => navigate(path) },
       { label: tr('recoverFiles'), icon: <History size={14} />, onClick: () => navigate(path + '/recover') },
@@ -98,7 +104,7 @@ export function useFolderMenu() {
         }),
         separator: true,
       },
-      { label: tr('stopWatching'), icon: <Archive size={14} />, onClick: () => setPending(folder) },
+      { label: tr('stopWatching'), icon: <Trash2 size={14} />, onClick: () => setPending(folder) },
     ]);
   }
 
@@ -106,6 +112,7 @@ export function useFolderMenu() {
     show,
     dialogs: <>
       {menu && <ContextMenu {...menu} onClose={close} />}
+      {trash.dialog}
       {pending && <StopWatching folder={pending} onClose={() => setPending(undefined)} />}
     </>,
   };

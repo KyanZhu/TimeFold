@@ -30,7 +30,7 @@ import { useAppearance } from '@/hooks/useAppearance';
 import { ColorWell } from '@/components/ui/ColorWell';
 import { AppearanceSection } from '@/components/settings/AppearanceSection';
 import { gsap, dur } from '@/lib/motion';
-import type { FolderConfig, GlobalSettings, DedupStats, IntegrityResult, BackupTrigger, RetentionRule } from '@/lib/types';
+import type { FolderConfig, GlobalSettings, IntegrityResult, BackupTrigger, RetentionRule } from '@/lib/types';
 
 function fmtMB(bytes: number) {
   const mb = bytes / 1024 / 1024;
@@ -235,7 +235,7 @@ function GlobalSettingsPage() {
   const [settings, setSettings] = useState<GlobalSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [gcRunning, setGcRunning] = useState(false);
-  const [dedupStats, setDedupStats] = useState<DedupStats | null>(null);
+  const { data: dedupStats } = useQuery({ queryKey: ['dedup-stats'], queryFn: getDedupStats, staleTime: 0 });
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
   const [integrityRunning, setIntegrityRunning] = useState(false);
   const [integrityResult, setIntegrityResult] = useState<IntegrityResult | null>(null);
@@ -250,7 +250,6 @@ function GlobalSettingsPage() {
         const d = { global_size_cap_mb: null, log_level: 'info', close_to_tray: true, start_on_boot: false };
         setSaved(d); setSettings(d);
       });
-    getDedupStats().then(setDedupStats).catch(() => null);
   }, []);
 
   const dirty = !!settings && !!saved && JSON.stringify(settings) !== JSON.stringify(saved);

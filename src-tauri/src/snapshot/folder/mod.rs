@@ -144,13 +144,18 @@ fn folder(db: &Connection, id: i64) -> Result<repo::Folder, AppError> {
     Ok(folder)
 }
 
-fn read_point(
-    db: &Connection,
-    cas: &CasStore,
-    folder_id: i64,
-    id: i64,
-    verified: &mut HashMap<String, u64>,
-) -> Result<(Point, Tree), AppError> {
+// Before unlinking any object, establish that every manifest is accounted
+// for by the pin index. This does not read or decompress unrelated blobs.
+pub(crate) fn verify_manifest_pins(db: &Connection, only: Option<i64>) -> Result<(), AppError> {
+    let mut stmt = db.prepare("SELECT folder_id,id FROM folder_points WHERE ?1 IS NULL OR folder_id=?1")?;
+    let mut rows = stmt.query([only])?;
+    while let Some(row) = rows.next()? {
+        manifest(db, row.get(0)?, row.get(1)?, false)?;
+    }
+    Ok(())
+}
+
+fn manifest(db: &Connection, folder_id: i64, id: i64, require_count: bool) -> Result<(i64, String, Tree), AppError> {
     let (at, source, json, checksum): (i64, String, String, String) = db.query_row(
         "SELECT created_at,source,manifest,checksum FROM folder_points WHERE folder_id=? AND id=?",
         params![folder_id, id],
@@ -163,10 +168,10 @@ fn read_point(
     tree.validate()?;
     let mut stmt = db.prepare(
         "SELECT content_hash FROM point_objects JOIN cas_refs USING(content_hash)
-                             WHERE point_id=? AND ref_count>0",
+                             WHERE point_id=? AND (NOT ? OR ref_count>0)",
     )?;
     let pins = stmt
-        .query_map([id], |r| r.get::<_, String>(0))?
+        .query_map(params![id, require_count], |r| r.get::<_, String>(0))?
         .collect::<Result<BTreeSet<_>, _>>()?;
     let expected = tree
         .entries
@@ -176,6 +181,17 @@ fn read_point(
     if pins.iter().ne(expected) {
         return Err(error("Invalid folder manifest"));
     }
+    Ok((at, source, tree))
+}
+
+fn read_point(
+    db: &Connection,
+    cas: &CasStore,
+    folder_id: i64,
+    id: i64,
+    verified: &mut HashMap<String, u64>,
+) -> Result<(Point, Tree), AppError> {
+    let (at, source, tree) = manifest(db, folder_id, id, true)?;
     for entry in tree.entries.values() {
         if let Some(h) = &entry.hash {
             if !verified.contains_key(h) {

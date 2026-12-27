@@ -25,11 +25,13 @@ use crate::rename;
 pub struct Supervisor {
 
     stop_flags: HashMap<i64, Arc<AtomicBool>>,
+    // A one-use confirmation belongs to this watch generation only.
+    pub(crate) trash_previews: HashMap<i64, (String, Vec<u8>)>,
 }
 
 impl Supervisor {
     pub fn new() -> Self {
-        Self { stop_flags: HashMap::new() }
+        Self { stop_flags: HashMap::new(), trash_previews: HashMap::new() }
     }
 
     // Manual requests join this registration before entering the blocking queue.
@@ -61,6 +63,22 @@ impl Supervisor {
         app: AppHandle<R>,
         first_add: bool,
     ) -> Arc<AtomicBool> {
+        self.register(folder_id, path, config, db, cas, app, first_add, None)
+    }
+
+    // Restore waits for OS registration before committing the DB change.
+    // The worker signals before acquiring the DB lock to publish any history.
+    pub(crate) fn register<R: Runtime>(
+        &mut self,
+        folder_id: i64,
+        path: PathBuf,
+        config: FolderConfig,
+        db: Arc<Mutex<Connection>>,
+        cas: Arc<CasStore>,
+        app: AppHandle<R>,
+        first_add: bool,
+        mut ready: Option<std::sync::mpsc::Sender<()>>,
+    ) -> Arc<AtomicBool> {
         self.stop_folder(folder_id);
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -91,7 +109,7 @@ impl Supervisor {
                         tracing::warn!("Restarting watcher for folder {folder_id} (attempt {attempt})");
                         let _ = app2.emit("watcher:restarted", serde_json::json!({ "folderId": folder_id }));
                     }
-                    run_watcher_thread(folder_id, path2.clone(), cfg2.clone(), db2.clone(), cas2.clone(), app2.clone(), Arc::clone(&s), first_add && attempt == 0);
+                    run_watcher_thread(folder_id, path2.clone(), cfg2.clone(), db2.clone(), cas2.clone(), app2.clone(), Arc::clone(&s), first_add && attempt == 0, ready.take());
                     attempt += 1;
                     if s.load(Ordering::Relaxed) { break; }
                 }
@@ -120,6 +138,7 @@ impl Supervisor {
     }
 
     pub fn stop_folder(&mut self, folder_id: i64) {
+        self.trash_previews.remove(&folder_id);
         if let Some(flag) = self.stop_flags.remove(&folder_id) {
             flag.store(true, Ordering::Relaxed);
         }
@@ -130,6 +149,7 @@ impl Supervisor {
             flag.store(true, Ordering::Relaxed);
         }
         self.stop_flags.clear();
+        self.trash_previews.clear();
     }
 }
 
@@ -147,6 +167,7 @@ fn run_watcher_thread<R: Runtime>(
     app: AppHandle<R>,
     stop: Arc<AtomicBool>,
     first_add: bool,
+    ready: Option<std::sync::mpsc::Sender<()>>,
 ) {
     let debounce_ms = config.debounce_ms.unwrap_or_else(|| match &config.trigger {
         BackupTrigger::Hybrid { debounce_secs, .. } => *debounce_secs * 1000,
@@ -180,6 +201,9 @@ fn run_watcher_thread<R: Runtime>(
         return;
     }
 
+    if let Some(ready) = ready {
+        if ready.send(()).is_err() { return; }
+    }
     let ignore_matcher = IgnoreMatcher::new(&path, &config.ignore_globs);
     tracing::info!("Watcher started for folder {folder_id} at {path:?}");
     automatic_point(folder_id, scan_source(first_add), &db, &cas, &app, &stop);
@@ -1044,7 +1068,7 @@ mod tests {
                 env.app.handle().clone(), Arc::clone(&stop),
             );
             let (folder_id, store) = (env.folder_id, Arc::clone(&store));
-            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, store, app, stop, false))
+            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, store, app, stop, false, None))
         };
         std::thread::sleep(Duration::from_millis(300));
 
@@ -1091,7 +1115,7 @@ mod tests {
             env.app.handle().clone(),
             stop.clone(),
         );
-        let handle = std::thread::spawn(move || run_watcher_thread(id, root, cfg, db, cas, app, s, true));
+        let handle = std::thread::spawn(move || run_watcher_thread(id, root, cfg, db, cas, app, s, true, None));
         let wait_for = |count: i64| {
             let start = Instant::now();
             loop {
@@ -1222,7 +1246,7 @@ mod tests {
                 env.app.handle().clone(), Arc::clone(&stop),
             );
             let folder_id = env.folder_id;
-            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, cas, app, stop, false))
+            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, cas, app, stop, false, None))
         };
         std::thread::sleep(Duration::from_millis(300));
 

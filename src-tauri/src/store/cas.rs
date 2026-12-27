@@ -16,6 +16,10 @@ impl CasStore {
         Self { base: library.path.join("cas"), library: Some(library) }
     }
 
+    pub(crate) fn belongs_to(&self, active: &crate::storage::Library) -> bool {
+        self.library.as_ref() == Some(active)
+    }
+
     pub(crate) fn check_library(&self) -> Result<(), AppError> {
         if let Some(library) = &self.library { library.check()?; }
         Ok(())
@@ -104,11 +108,11 @@ impl CasStore {
     pub fn remove(&self, hash: &str) -> Result<(), AppError> {
         self.check(hash)?;
         let path = self.blob_path(hash);
-        if path.exists() {
+        if path.try_exists()? {
             std::fs::remove_file(&path)?;
         }
         let compressed_path = self.blob_path_compressed(hash);
-        if compressed_path.exists() {
+        if compressed_path.try_exists()? {
             std::fs::remove_file(&compressed_path)?;
         }
         Ok(())

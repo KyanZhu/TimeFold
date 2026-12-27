@@ -3,10 +3,11 @@ import { useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  LayoutGrid, Settings, Info, Plus, Search, PanelLeftClose, PanelLeft, Pause, Archive,
+  LayoutGrid, Settings, Info, Plus, Search, PanelLeftClose, PanelLeft, Pause, Trash2,
 } from 'lucide-react';
 import { useFolders } from '@/hooks/useFolders';
 import { useAddFolderFlow } from '@/context/AddFolderContext';
+import { PendingCleanup } from '@/components/Trash';
 import { useFolderMenu } from '@/components/FolderMenu';
 import { FolderIcon } from '@/components/FolderIcon';
 import { folderTint } from '@/lib/folderAppearance';
@@ -22,6 +23,7 @@ interface Props {
 }
 
 function fmtBytes(b: number) {
+  if (b === 0) return '0 B';
   if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
@@ -215,8 +217,8 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
           <section aria-label={tr('archivedFolders')} className="mt-5 space-y-px">
             {!collapsed && <h2 className="px-2.5 pb-1 text-2xs font-medium text-faint">{tr('archivedFolders')}</h2>}
             {archives.map(f => (
-              <div key={f.id} data-archive-id={f.id} title={f.path}>
-                <NavRow to={'/folder/' + f.id} icon={<Archive size={15} />} collapsed={collapsed}
+              <div key={f.id} data-archive-id={f.id} title={f.path} onContextMenu={e => show(e, f)}>
+                <NavRow to={'/folder/' + f.id} icon={<Trash2 size={15} />} collapsed={collapsed}
                   label={collapsed ? tr('archivedLabel', f.displayName) : f.displayName} />
               </div>
             ))}
@@ -232,6 +234,7 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
           className="absolute left-0 top-0 rounded-[calc(8px*var(--rs))] invisible pointer-events-none
                      bg-foreground/[0.085] shadow-[inset_0_1px_0_0_hsl(var(--highlight)),0_0_0_1px_hsl(var(--line))]"
         />
+        <PendingCleanup collapsed={collapsed} />
         <StorageMeter collapsed={collapsed} />
         <NavRow to="/settings" icon={<Settings size={15} />} label={tr('settings')} collapsed={collapsed} />
         <NavRow to="/about" icon={<Info size={15} />} label={tr('about')} collapsed={collapsed} />

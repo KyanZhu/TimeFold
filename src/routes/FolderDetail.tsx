@@ -10,6 +10,7 @@ import { useFolders, useToggleFolderPause } from '@/hooks/useFolders';
 import { useFiles, useSearchNotes } from '@/hooks/useTimeline';
 import { FolderIcon } from '@/components/FolderIcon';
 import { folderTint } from '@/lib/folderAppearance';
+import { TrashActions } from '@/components/Trash';
 import { CopyPath } from '@/components/ui/CopyPath';
 import { FileTree } from '@/components/FileTree';
 import { HistoryPane } from '@/components/HistoryPane';
@@ -257,7 +258,7 @@ export function FolderDetail() {
         )}
       </div>
 
-      {archived && <p className="px-6 pb-3 text-xs text-muted-foreground">{tr('archiveHint')}</p>}
+      {archived && folder && <TrashActions key={folder.id} folder={folder} />}
       {!archived && folderId != null && <ScanProgress folderId={folderId} />}
 
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">

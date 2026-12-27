@@ -14,6 +14,7 @@ use uuid::Uuid;
 mod choice;
 use choice::{choice_dir, Origins};
 mod commands;
+pub mod trash;
 mod defaults;
 pub(crate) mod paths;
 #[cfg(windows)]
