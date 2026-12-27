@@ -4,43 +4,109 @@
 
 <h1 align="center">TimeFold</h1>
 
-<p align="center">TimeFold tracks how a folder changes on your computer so you can recover a paragraph or a whole set of files.</p>
+<p align="center">A timeline for your folders.</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-## What can TimeFold do?
+TimeFold is an open-source, local-first file versioning and backup tool. It automatically records file changes, lets you explore your folders through time, compare revisions, and recover previous work.
 
-Yesterday you sent off `draft.md` and its matching `illustration.png`. Today you rewrote the ending and swapped the image. To get just the old paragraph back, open the draft’s history. To recover the pair you sent, look for a folder snapshot from that time.
+No Git. No cloud services. No changes to your workflow.
 
-## Start recording
+## ✨ Features
 
-1. Choose a folder in the welcome guide or select **Add folder** in the sidebar. Pick your writing folder, check the items you want to track, and choose **Start watching**.
-2. Edit and save as usual. By default, TimeFold records file changes locally and tries to take folder snapshots during the first scan and when it detects changes. It works offline.
-3. Before sending your work, save both files. On the **Files** tab, choose **Folder snapshot**, add an optional note such as “Friday submission,” and select **Create snapshot**. To capture just one file, select it and click the camera button. If nothing has changed, TimeFold skips the duplicate. Use **Add note** on the existing record instead.
+### 🕒 Folder Timeline
 
-TimeFold opens the default backup library unless you choose another. Under **Settings** → **Storage** → **Backup storage**, use **Select existing database** to switch libraries or **Migrate database** to move the current library to a separate, empty local folder.
+Explore how your folders change over time.
 
-## Explore the folder timeline
+- Scroll or drag the timeline to navigate your history.
+- Jump to dates and folder snapshots using color-coded markers.
+- Expand or collapse daily backup records.
+- Review added, modified, and removed files.
+- Browse history without changing your current files.
 
-Open **Folder timeline**. The list on the right runs from oldest at the top to newest at the bottom. Scroll up in the list to see earlier records or drag the slider to move quickly. Hollow circles take you to the latest record on a given day. Solid circles take you to folder snapshots or the first backup. Browsing leaves your files untouched.
+### 📸 Folder Snapshots
 
-- **Single file** shows what changed since the previous save of that file. The list of last known paths may be incomplete. You cannot restore the whole folder from this record.
-- **Folder snapshot** lists the files and folders saved together. Select **Only changes** to see paths added, changed, or removed since the previous available snapshot. A first backup containing only individual file records cannot restore the whole folder either.
+Capture the state of an entire folder at an important moment.
 
-## Recover yesterday’s work
+Whether you’re submitting a paper, finalizing a design, or releasing a project, you can create a folder snapshot and add a note to make it easy to find later.
 
-**Just the ending or the whole draft.** Under **Files**, open `draft.md` and select yesterday’s record to compare it with the current text line by line. If you only want the ending, copy it from the comparison and paste it into your editor. To restore the whole draft, click the restore button, check the time, leave the option to save the current file first enabled, and confirm. This leaves `illustration.png` untouched.
+A complete folder snapshot preserves the contents of your files, the directory structure, and even empty folders.
 
-**The draft and illustration together.** In **Folder timeline**, find the snapshot from when you sent your work and check that it contains both files. Start with **Preview export to empty folder**. Choose an empty folder outside the backup library and all registered watch folders. Review the destination and differences, then select **Export copy**. Your working files stay in place. A **Partial folder snapshot** only supports exporting the items it contains.
+### ⚡ Automatic Versioning
 
-**To replace the original folder contents**, close open files and choose **Preview in place**. Both the snapshot and the current folder must be free of excluded or oversized items. Once the checks pass and the preview shows differences, tick the confirmation box and choose **Replace in place**. TimeFold first moves all current contents, including newer files, to a sibling folder for rollback. Keep the path shown on screen.
+Choose the folders you want to monitor and leave the rest to TimeFold.
 
-> Restoring in place overwrites the current file. Keep a separate backup of important files on another device in case your drive fails.
+- Automatically detect and record file changes.
+- Take a snapshot of a single file manually.
+- Customize the monitoring scope, exclusion rules, and version retention policies.
+- Deduplicate and compress content to save storage space.
 
-When you finish the project, right-click the folder in the sidebar, choose **Stop watching folder**, and confirm. Your files stay where they are. You can still browse saved records and notes under **Trash** in the sidebar. Trash never empties automatically. If the original folder is available and doesn’t conflict with another watched folder, choose **Restore monitoring** to resume with the previous settings. Confirming **Delete backups permanently** erases this folder’s history and settings from the current library. This cannot be undone. Your original files stay intact.
+### 🔍 Version Comparison
 
-## Project origins and acknowledgments
+See at a glance what changed in a file.
 
-KyanZhu independently maintains TimeFold, based on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by [TheHolyOneZ](https://github.com/TheHolyOneZ), with thanks to the original author and all contributors.
+- Compare text files line by line.
+- Highlight additions and deletions.
+- Preview earlier versions of images.
+- Add and edit notes on important versions.
 
-ZFileTimeMachine © 2026 TheHolyOneZ · [GNU GPL-3.0 or later](LICENSE) · [GNU licensing](https://www.gnu.org/licenses/)
+### ↩️ Restore from History
+
+Choose the recovery method that fits your needs.
+
+| Recovery method | When to use it |
+| --- | --- |
+| Restore a single file | Revert a file to an earlier version |
+| Selective recovery | Retrieve specific files from your history |
+| Export a folder snapshot | Export a past snapshot to an empty folder while keeping your current files intact |
+| Restore a folder in place | Return the entire folder to the state captured in a complete snapshot |
+
+You can preview changes before restoring. When restoring a folder in place, TimeFold saves the current contents first so you can roll back.
+
+### 💾 Local Storage
+
+- All backup data is stored locally.
+- Choose where to store your backup database.
+- Move your backup database and its history.
+- Reconnect to an existing backup database.
+- Keep and browse a folder’s history after you stop monitoring it.
+
+### 🌐 Languages
+
+Choose Simplified Chinese or English, or follow your system language.
+
+## 🚀 Quick Start
+
+1. **Add a folder**<br>
+   Select the folder you want to protect and choose what to monitor.
+
+2. **Work as usual**<br>
+   Edit and save files as you normally would. TimeFold records changes in the background.
+
+3. **Capture key moments**<br>
+   Create a folder snapshot at an important milestone and add a note.
+
+4. **Revisit your history**<br>
+   Open the folder timeline, find the record you need, preview the changes, and restore your work.
+
+You can use a single file’s history to restore that file. Restoring an entire folder requires a complete, verified folder snapshot.
+
+## 🔒 Privacy and Data Safety
+
+TimeFold works entirely offline and requires no account.
+
+You control your files and backup data. For important files, we recommend keeping a separate backup on another physical device.
+
+## 🛠️ Tech Stack
+
+Rust · Tauri 2 · React · TypeScript · SQLite · Zstandard
+
+## ❤️ Acknowledgments
+
+TimeFold is based on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by [TheHolyOneZ](https://github.com/TheHolyOneZ) and is now maintained independently by [KyanZhu](https://github.com/KyanZhu).
+
+Thank you to the original author and all developers who contribute to the open-source community.
+
+## 📄 License
+
+[GNU](https://www.gnu.org/licenses/) [GPL-3.0 or later](LICENSE)
