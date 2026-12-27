@@ -130,13 +130,6 @@ pub fn run() {
                     }
                 });
 
-            #[cfg(target_os = "macos")]
-            {
-                tray_builder = tray_builder
-                    .icon(tauri::include_image!("./icons/tray-template.png"))
-                    .icon_as_template(true);
-            }
-            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
