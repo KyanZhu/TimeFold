@@ -811,6 +811,8 @@
   "storageCopySpace": "请在临时目录和备份库所在磁盘上释放空间，然后重新选择文件夹。",
   "storageWalUnverified": "无法验证 WAL 日志及其索引是否完整。请保留整套文件，在原环境恢复一致的备份后重试。",
   "storageWalIndexSize": "SHM 索引长度异常。请保留整套文件，恢复匹配的备份后重试。",
+  "storageWalIndexAbsent": "WAL 日志缺少配套的 SHM 索引，无法核实最新提交是否完整。请保留整套原文件，使用一致的备份重试。",
+  "storageWalIndexBlank": "SHM 索引为空，无法排除 WAL 日志在较早的提交处被截断。请保留整套原文件，使用一致的备份重试。",
   "storageWalIndexHeader": "校验和与两份 SHM 索引头不一致。请保留全部文件，用匹配的完整备份重试。",
   "storageWalIndexSplit": "两份 SHM 索引头指向不同状态，无法确认最后提交。请保留全部文件，用匹配的完整备份重试。",
   "storageWalIndexResidual": "SHM 索引头为空，但仍有索引数据。无法确认历史完整。请保留全部文件，用完整备份重试。",

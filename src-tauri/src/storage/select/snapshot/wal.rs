@@ -51,27 +51,35 @@ impl Evidence {
         ))
     }
 
-    fn verify(&self, wal: &mut fs::File, index: Option<[u8; 48]>) -> Result<()> {
+    fn geometry(&self) -> Result<()> {
         if self.busy != 0 || self.frames < 0 || self.frames != self.copied {
             return self.reject("Checkpoint");
         }
         if !(512..=65536).contains(&self.page) || !self.page.is_power_of_two() {
             return self.reject("FrameSize");
         }
-        let stride = self.page + 24;
-        if self.wal == 0 && self.frames == 0 && self.indexed <= 0 {
-            return Ok(());
-        }
-        if self.wal == 0 && self.indexed > 0 {
-            return self.reject("IndexCommit");
-        }
-        if self.wal < 32 || (self.wal - 32) % stride != 0 {
+        if self.wal != 0 && (self.wal < 32 || (self.wal - 32) % (self.page + 24) != 0) {
             return self.reject("FrameSize");
         }
-        let count = (self.wal - 32) / stride;
-        if self.indexed >= 0 && self.frames != self.indexed {
+        Ok(())
+    }
+
+    // A previous commit can be a perfectly valid WAL ending. SQLite will
+    // reconstruct that same prefix on every copy. Require independent source
+    // evidence even at exact EOF, including when the WAL was emptied.
+    fn verify(&self, wal: &mut fs::File, h: [u8; 48]) -> Result<()> {
+        if self.frames != self.indexed {
             return self.reject("IndexCommit");
         }
+        if self.wal == 0 {
+            return if self.frames == 0 {
+                Ok(())
+            } else {
+                self.reject("IndexCommit")
+            };
+        }
+        let stride = self.page + 24;
+        let count = (self.wal - 32) / stride;
         if self.frames == 0 || self.frames as u64 > count {
             return self.reject("NoCommit");
         }
@@ -87,24 +95,17 @@ impl Evidence {
         wal.seek(SeekFrom::Start(32 + (self.frames as u64 - 1) * stride))?;
         wal.read_exact(&mut last)?;
         let mut chain = [be(&last[16..]), be(&last[20..])];
-        if let Some(h) = index {
-            let size = u16::from_ne_bytes([h[14], h[15]]);
-            if h[32..40] != header[16..24]
-                || h[13] != u8::from(big)
-                || (if size == 1 { 65536 } else { size as u64 }) != self.page
-                || native(&h[20..]) != be(&last[4..])
-                || [native(&h[24..]), native(&h[28..])] != chain
-            {
-                return self.reject("IndexCommit");
-            }
+        let size = u16::from_ne_bytes([h[14], h[15]]);
+        if h[32..40] != header[16..24]
+            || h[13] != u8::from(big)
+            || (if size == 1 { 65536 } else { size as u64 }) != self.page
+            || native(&h[20..]) != be(&last[4..])
+            || [native(&h[24..]), native(&h[28..])] != chain
+        {
+            return self.reject("IndexCommit");
         }
         if self.frames as u64 == count {
             return Ok(());
-        }
-        // Without independent evidence of the commit boundary, keep the
-        // original strict rule. Never classify a partial frame as padding.
-        if index.is_none() {
-            return self.reject("TailUnproven");
         }
         wal.seek(SeekFrom::Start(32 + self.frames as u64 * stride))?;
         let mut frame = vec![0; stride as usize];
@@ -165,7 +166,10 @@ pub(super) fn check(
     let wal = &mut pair[1].1;
     let mut info = Evidence {
         wal: wal.metadata()?.len(),
-        shm: -1,
+        shm: match &shm {
+            Some(f) => f.metadata()?.len() as i64,
+            None => -1,
+        },
         page: 0,
         indexed: -1,
         frames: -1,
@@ -179,16 +183,15 @@ pub(super) fn check(
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
     // Collect SQLite counters even if the source index cannot be trusted.
+    info.geometry()?;
     let Some(source) = shm else {
-        return info.verify(wal, None);
+        return info.reject("IndexAbsent");
     };
     let index = info.index(source, wal)?;
-    info.verify(wal, index.as_ref().map(|i| i.head))?;
-    if let Some(i) = index {
-        info.bounds(source)?;
-        if i.rebuild {
-            info.corroborate(dir, pair, conn, source, i.head)?;
-        }
+    info.verify(wal, index.head)?;
+    info.bounds(source)?;
+    if index.rebuild {
+        info.corroborate(dir, pair, conn, source, index.head)?;
     }
     Ok(())
 }

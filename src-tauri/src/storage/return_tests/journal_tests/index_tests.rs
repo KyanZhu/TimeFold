@@ -34,7 +34,7 @@ fn headers_with_identical_sizes_need_distinct_diagnostics() {
         "IndexHeader",
         "IndexSplit",
         "IndexCommit",
-        "TailUnproven",
+        "IndexBlank",
         "first-checksum",
         "second-checksum",
     ] {
@@ -42,7 +42,7 @@ fn headers_with_identical_sizes_need_distinct_diagnostics() {
         match mode {
             "IndexResidual" => bytes[..96].fill(0),
             "IndexSplit" => bytes[48..96].copy_from_slice(&previous),
-            "TailUnproven" => bytes.fill(0),
+            "IndexBlank" => bytes.fill(0),
             "first-checksum" => bytes[40] ^= 1,
             "second-checksum" => bytes[88] ^= 1,
             _ => {

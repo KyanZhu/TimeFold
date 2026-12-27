@@ -2,6 +2,8 @@
 //! copy may be activated when the original has a WAL.
 use super::*;
 mod snapshot;
+#[cfg(windows)]
+pub(super) use snapshot::check_closed_wal;
 
 const BUSY: &str = "Database in use. Quit other instances from the tray and retry / 数据库被占用，请从托盘退出其他实例后重试";
 const ACCESS: &str =

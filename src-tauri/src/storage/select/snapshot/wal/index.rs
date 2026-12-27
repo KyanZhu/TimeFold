@@ -27,10 +27,9 @@ pub(super) struct Index {
 }
 
 impl Evidence {
-    pub(super) fn index(&mut self, f: &mut fs::File, wal: &mut fs::File) -> Result<Option<Index>> {
-        self.shm = f.metadata()?.len() as i64;
+    pub(super) fn index(&mut self, f: &mut fs::File, wal: &mut fs::File) -> Result<Index> {
         if self.shm == 0 {
-            return Ok(None);
+            return self.reject("IndexBlank");
         }
         if self.shm < 32768 || self.shm % 32768 != 0 {
             return self.reject("IndexSize");
@@ -41,7 +40,7 @@ impl Evidence {
             loop {
                 let n = f.read(&mut buf)?;
                 if n == 0 {
-                    return Ok(None);
+                    return self.reject("IndexBlank");
                 }
                 if buf[..n].iter().any(|b| *b != 0) {
                     return self.reject("IndexResidual");
@@ -74,10 +73,10 @@ impl Evidence {
             return self.reject("IndexSplit");
         };
         self.indexed = native(&head[16..]) as i64;
-        Ok(Some(Index {
+        Ok(Index {
             head,
             rebuild: first != second,
-        }))
+        })
     }
 
     // SQLite 3.45 walIndexWriteHdr publishes [1] first. Only accept two

@@ -19,6 +19,7 @@ const problems = [
   'storageAccessDenied', 'storageCopySpace', 'storageWalUnverified', 'storageRollbackJournal',
   'storageWalMissing', 'storageDatabaseInvalid',
   'storageWalIndexSize', 'storageWalIndexHeader', 'storageWalIndexCommit',
+  'storageWalIndexAbsent', 'storageWalIndexBlank',
   'storageWalIndexSplit', 'storageWalIndexResidual', 'storageWalIndexEndian',
   'storageWalIndexVersion', 'storageWalIndexUninitialized', 'storageWalIndexRebuild', 'storageWalIndexMap',
   'storageWalCheckpoint', 'storageWalFrameSize', 'storageWalNoCommit',

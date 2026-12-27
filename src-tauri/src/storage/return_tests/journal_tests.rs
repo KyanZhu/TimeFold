@@ -2,6 +2,7 @@ use super::*;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod edge_tests;
 mod index_tests;
 
 const MODE: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_MODE";
@@ -37,6 +38,10 @@ fn writer_process() {
     }
     db.execute_batch("PRAGMA wal_autocheckpoint=0; BEGIN IMMEDIATE; COMMIT")
         .unwrap();
+    if mode == "edge" {
+        edge_tests::write_history(&db, &root);
+        std::process::exit(0)
+    }
     if mode == "empty" {
         std::process::exit(0)
     }
@@ -239,11 +244,23 @@ fn isolated_exit() {
             .map(|name| fs::metadata(new.join(name)).ok().map(|m| m.len()));
         let before = contents(&local);
         let mut s = conflict(&local, &old);
-        let plan = s.preview_selection(&new, None).unwrap();
+        let preview = s.preview_selection(&new, None);
         println!("SQLite {} {mode} {lengths:?}", rusqlite::version());
         assert_eq!(lengths[0].is_none(), mode == "closed");
         assert_eq!(lengths[0] == Some(0), mode == "empty");
         assert_eq!(lengths[1].is_none(), matches!(mode, "closed" | "wal-only"));
+        if mode == "wal-only" {
+            // Even a genuine exclusive writer leaves no independent witness
+            // that distinguishes this log from an earlier commit prefix.
+            assert!(reference_files(&new, false).1 > 0);
+            assert!(
+                select::conflict_error(preview.unwrap_err()).starts_with("storageWalIndexAbsent|")
+            );
+            assert_eq!(before, contents(&local));
+            continue;
+        }
+        let plan = preview.unwrap();
+        select::check_closed_wal(&new).unwrap();
         assert_eq!(plan.activation().path == new, mode == "closed");
         assert_eq!(before, contents(&local));
         let original = contents(&new);
@@ -365,6 +382,10 @@ fn external_writer_release_and_retry() {
     // SQLite holds byte-range locks on SHM. Do not try to read through them.
     let before = (contents(&old), fs::read(new.join("db.sqlite")).unwrap());
     assert_eq!(
+        select::conflict_error(select::check_closed_wal(&new).unwrap_err()),
+        "storageLocked"
+    );
+    assert_eq!(
         select::conflict_error(s.preview_selection(&new, None).unwrap_err()),
         "storageLocked"
     );
@@ -375,6 +396,7 @@ fn external_writer_release_and_retry() {
     assert!(!choice_dir(&new).exists());
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
+    select::check_closed_wal(&new).unwrap();
     let plan = s.preview_selection(&new, None).unwrap();
     assert_eq!(plan.activation().path, new);
     s.queue_selection(plan, None).unwrap();
