@@ -53,7 +53,15 @@ pub(super) fn estimate(base: &Path, conn: &Connection) -> Result<u64> {
         [],
         |row| row.get(0),
     )?;
-    Ok(inventory(base)?
+    // Reuse the read-only inventory at preview, queue and resume. A missing
+    // shard must not leave a partial database in an otherwise empty target.
+    let files = inventory(base)?;
+    check_objects(conn, |path| match files.get(path) {
+        Some(Some(_)) => Ok(true),
+        Some(None) => fail(CHANGED),
+        None => Ok(false),
+    })?;
+    Ok(files
         .values()
         .flatten()
         .fold(pages as u64, |total, len| total.saturating_add(*len)))
@@ -132,7 +140,20 @@ fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
     {
         return fail("Missing CAS references / 备份内容引用不完整");
     }
-    crate::snapshot::folder::verify_all(conn, &crate::store::cas::CasStore::new(dir.join("cas")))?;
+    check_objects(conn, |path| {
+        let path = dir.join(path);
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        if !paths::plain(&path)?.is_file() {
+            return fail(CHANGED);
+        }
+        Ok(true)
+    })?;
+    crate::snapshot::folder::verify_all(conn, &crate::store::cas::CasStore::new(dir.join("cas")))
+}
+
+fn check_objects(conn: &Connection, present: impl Fn(&Path) -> Result<bool>) -> Result<()> {
     let mut stmt = conn.prepare(
         "SELECT content_hash FROM snapshots
          UNION SELECT content_hash FROM point_objects
@@ -143,18 +164,15 @@ fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return fail(format!("Invalid hash / 哈希格式错误 {hash}"));
         }
-        let shard = dir.join("cas").join(&hash[..2]).join(&hash[2..4]);
-        let mut found = false;
-        for path in [shard.join(&hash), shard.join(format!("{hash}.zst"))] {
-            if path.try_exists()? {
-                if !paths::plain(&path)?.is_file() {
-                    return fail(CHANGED);
-                }
-                found = true;
-            }
-        }
-        if !found {
-            return fail(format!("Missing snapshot / 缺少历史内容 {hash}"));
+        let shard = Path::new("cas").join(&hash[..2]).join(&hash[2..4]);
+        let blob = shard.join(&hash);
+        let raw = present(&blob)?;
+        let compressed = present(&blob.with_extension("zst"))?;
+        if !raw && !compressed {
+            return fail(format!(
+                "Missing snapshot. Reconnect or restore the original storage before retrying / 缺少历史内容，请重新连接或恢复原存储后重试 {} (.zst)",
+                blob.display()
+            ));
         }
     }
     Ok(())

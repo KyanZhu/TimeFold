@@ -353,9 +353,18 @@ impl Storage {
         }))
     }
 
-    fn commit(&mut self, active: Library, phase: Phase) -> Result<()> {
+    fn checked_log(&self) -> Result<PathBuf> {
         let log = self.default.join(LOG);
-        paths::directory(&log)?;
+        paths::directory(&log).map_err(|e| {
+            AppError::Other(format!(
+                "Locate activation log. Restore access to the original folder and retry / 定位存储记录失败，请恢复原目录访问权限后重试 {}: {e}",
+                log.display()
+            ))
+        })
+    }
+
+    fn commit(&mut self, active: Library, phase: Phase) -> Result<()> {
+        let log = self.checked_log()?;
         let temp = log.join(format!("{}.tmp", new_id()));
         let record = Record { active, phase };
         write_new(&temp, &serde_json::to_vec_pretty(&record)?)?;
@@ -453,12 +462,7 @@ impl Storage {
 
     fn plan(&self, conn: &Connection, chosen: Option<PathBuf>) -> Result<Plan> {
         self.record.active.check_source()?;
-        paths::directory(&self.default.join(LOG)).map_err(|e| {
-            AppError::Other(format!(
-                "Locate activation log / 定位存储记录 {}: {e}",
-                self.default.join(LOG).display()
-            ))
-        })?;
+        self.checked_log()?;
         let id = new_id();
         let (target, default, directory_id) = if let Some(path) = chosen {
             let real = paths::directory(&path).map_err(|e| {

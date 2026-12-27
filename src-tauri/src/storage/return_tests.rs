@@ -206,8 +206,29 @@ fn retry_both_entries_after_source_or_target_becomes_available() {
     let plan = s.plan(&db, Some(source.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
+    let plan = s.plan(&db, Some(sibling.clone())).unwrap();
+    assert_eq!(plan.target, sibling);
+    let detached = local.join("detached");
+    fs::rename(old.parent().unwrap(), &detached).unwrap();
+    for dir in [None, Some(sibling.clone())] {
+        let msg = s.plan(&db, dir).unwrap_err().to_string();
+        assert!(
+            msg.contains("Locate activation log") && msg.contains(LOG),
+            "{msg}"
+        );
+        #[cfg(windows)]
+        assert!(msg.contains("os error 3"), "{msg}");
+    }
+    let msg = s.queue(&db, plan).unwrap_err().to_string();
+    assert!(
+        msg.contains("Locate activation log") && msg.contains(LOG),
+        "{msg}"
+    );
+    assert!(Storage::discover(&old, &local).is_err());
+    assert!(!old.exists() && !source.join("data").exists());
+    fs::rename(&detached, old.parent().unwrap()).unwrap();
     fs::rename(source.join("cas"), source.join("offline")).unwrap();
     for dir in [None, Some(sibling.clone()), Some(other.clone())] {
         let msg = s.plan(&db, dir).unwrap_err().to_string();
@@ -215,7 +236,11 @@ fn retry_both_entries_after_source_or_target_becomes_available() {
             msg.contains("Verify source") && msg.contains(".library-id"),
             "{msg}"
         );
+        #[cfg(windows)]
+        assert!(msg.contains("os error 3"), "{msg}");
     }
+    assert!(Storage::discover(&old, &local).is_err());
+    assert!(!source.join("cas").exists());
     fs::rename(source.join("offline"), source.join("cas")).unwrap();
     assert!(s
         .plan(&db, None)
@@ -234,4 +259,133 @@ fn retry_both_entries_after_source_or_target_becomes_available() {
     }
     assert!(matches!(s.record.phase, Phase::Ready));
     assert_eq!(s.record.active.path, source);
+}
+
+#[test]
+fn empty_legacy_log_cannot_hide_a_library_at_either_new_location() {
+    for location in ["TimeFold", "TimeFold/data"] {
+        let (_tmp, local, old) = sandbox();
+        let active = local.join(location);
+        fs::create_dir_all(old.join(LOG)).unwrap();
+        fs::create_dir_all(active.join("cas")).unwrap();
+        fs::write(active.join("db.sqlite"), b"keep").unwrap();
+        fs::write(active.join(MARKER), b"orphan").unwrap();
+        assert!(Storage::discover(&old, &local).is_err(), "{location}");
+        assert!(!old.join("db.sqlite").exists() && !receipts(&old).exists());
+        assert_eq!(fs::read(active.join("db.sqlite")).unwrap(), b"keep");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_case_parent_returns_only_after_a_disjoint_move() {
+    let (_tmp, local, old) = sandbox();
+    let parent = local.join("timeFOLD");
+    let sibling = local.join("TimeFold-tmp");
+    for dir in [&parent, &sibling] {
+        fs::create_dir(dir).unwrap();
+    }
+    let (mut s, db, _) = Storage::start(&old).unwrap();
+    let plan = s.plan(&db, Some(parent.clone())).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    assert!(notice.unwrap().error.is_none());
+    assert!(s
+        .plan(&db, None)
+        .unwrap_err()
+        .to_string()
+        .contains("separate empty folder"));
+    let default = parent.join("DATA");
+    fs::create_dir(&default).unwrap();
+    for path in [&local, &parent, &default] {
+        assert!(s.plan(&db, Some(path.clone())).is_err());
+    }
+    let plan = s.plan(&db, Some(local.join("TIMEFOLD-TMP"))).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    assert!(notice.unwrap().error.is_none());
+    let plan = s.plan(&db, None).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    let (s, _, notice) = Storage::discover(&old, &local).unwrap();
+    assert!(notice.unwrap().error.is_none());
+    assert!(s.at_default());
+    assert_eq!(
+        s.record.active.path.canonicalize().unwrap(),
+        default.canonicalize().unwrap()
+    );
+    assert!(parent.join("db.sqlite").is_file() && sibling.join("db.sqlite").is_file());
+    // The empty DATA folder was already part of the source inventory.
+    assert!(fs::read_dir(default.join("DATA")).unwrap().next().is_none());
+}
+
+#[test]
+fn missing_shard_after_queue_reports_the_object_and_allows_retry() {
+    let (_tmp, local, old) = sandbox();
+    let parent = local.join("TimeFold");
+    let sibling = local.join("TimeFold-tmp");
+    let watched = local.join("watched");
+    for dir in [&parent, &sibling, &watched] {
+        fs::create_dir(dir).unwrap();
+    }
+    let (mut s, db, _) = Storage::start(&old).unwrap();
+    let plan = s.plan(&db, Some(parent.clone())).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    assert!(notice.unwrap().error.is_none());
+    let id = repo::insert_folder(
+        &db,
+        watched.to_str().unwrap(),
+        "fixture",
+        &Default::default(),
+    )
+    .unwrap()
+    .id;
+    let cas = CasStore::managed(s.record.active.clone());
+    fs::write(watched.join("file"), b"latest").unwrap();
+    let point = folder::capture_manual(&db, &cas, id, None)
+        .unwrap()
+        .unwrap();
+    let hash: String = db
+        .query_row("SELECT content_hash FROM point_objects", [], |r| r.get(0))
+        .unwrap();
+    let shard = parent.join("cas").join(&hash[..2]);
+    let offline = local.join("disconnected");
+    let plan = s.plan(&db, Some(sibling.clone())).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    fs::rename(&shard, &offline).unwrap();
+    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let error = notice.unwrap().error.unwrap();
+    assert_eq!(s.record.active.path, parent);
+    assert!(
+        error.contains(&hash) && error.contains(s.record.active.path.to_str().unwrap()),
+        "{error}"
+    );
+    assert!(fs::read_dir(&sibling).unwrap().next().is_none());
+    let error = s.plan(&db, Some(sibling.clone())).unwrap_err().to_string();
+    assert!(error.contains(&hash), "{error}");
+    assert!(!shard.exists());
+    fs::rename(&offline, &shard).unwrap();
+    let plan = s.plan(&db, Some(sibling.clone())).unwrap();
+    s.queue(&db, plan).unwrap();
+    drop(db);
+    let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+    assert!(notice.unwrap().error.is_none());
+    assert_eq!(s.record.active.path, sibling);
+    let out = local.join("restored");
+    fs::create_dir(&out).unwrap();
+    let req = folder::Request {
+        folder_id: id,
+        point_id: point,
+        destination: Some(out.to_str().unwrap().into()),
+    };
+    let dest = CasStore::managed(s.record.active.clone());
+    let preview = folder::preview(&db, &dest, &req).unwrap();
+    folder::restore(&db, &dest, &req, &preview.token, false).unwrap();
+    assert_eq!(fs::read(out.join("file")).unwrap(), b"latest");
+    assert_eq!(cas.get_verified(&hash).unwrap(), b"latest");
 }

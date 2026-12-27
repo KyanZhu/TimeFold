@@ -16,8 +16,18 @@ impl Storage {
         legacy: &Path,
         local: &Path,
     ) -> Result<(Self, Connection, Option<Notice>)> {
-        let root = local.join("TimeFold");
-        let preferred = root.join("data");
+        // Match the spelling used by canonicalized, previously selected
+        // libraries, even when only the parent exists (e.g. timeFOLD).
+        let resolve = |path: PathBuf| -> Result<PathBuf> {
+            paths::check_components(&path)?;
+            if path.try_exists()? {
+                paths::directory(&path)
+            } else {
+                Ok(path)
+            }
+        };
+        let root = resolve(local.join("TimeFold"))?;
+        let preferred = resolve(root.join("data"))?;
         let old = occupied(legacy)? || receipts(legacy).try_exists()?;
         let new_log = preferred.join(LOG);
         paths::check_components(&new_log)?;
@@ -31,8 +41,12 @@ impl Storage {
         }
         // Never bootstrap over an orphaned custom library or a second legacy
         // database. A committed legacy pointer may legitimately name either.
-        if !legacy.join(LOG).try_exists()?
-            && !new
+        // A directory alone (including one containing only temporary files)
+        // is not evidence that a control record was ever published.
+        let control = if old { legacy } else { &preferred };
+        let log = control.join(LOG);
+        paths::check_components(&log)?;
+        if !log.join("000000000000.json").try_exists()?
             && (root.join("db.sqlite").try_exists()?
                 || root.join(MARKER).try_exists()?
                 || (old && occupied(&preferred)?))
@@ -43,7 +57,6 @@ impl Storage {
                 root.display()
             ));
         }
-        let control = if old { legacy } else { &preferred };
         Self::start_at(control, &preferred).map_err(|e| {
             AppError::Other(format!(
                 "Open storage / 打开存储记录 {}: {e}",

@@ -212,9 +212,14 @@ fn bad_hash_missing_blob_and_database_errors_do_not_publish() {
         }
         drop(c);
         let (s, _, notice) = Storage::start(&base).unwrap();
-        assert!(notice.unwrap().error.is_some());
+        let error = notice.unwrap().error.unwrap();
         assert_eq!(s.record.active.path, base);
-        assert!(target.join("db.sqlite").exists());
+        if fault == "missing" {
+            assert!(error.contains(&hash), "{error}");
+            assert!(fs::read_dir(&target).unwrap().next().is_none());
+        } else {
+            assert!(target.join("db.sqlite").exists());
+        }
     }
 }
 
