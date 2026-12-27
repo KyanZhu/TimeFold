@@ -5692,6 +5692,7 @@ dependencies = [
  "directories",
  "hex",
  "ignore",
+ "libc",
  "notify",
  "notify-debouncer-full",
  "rusqlite",

@@ -13,6 +13,7 @@ import { folderTint } from '@/lib/folderAppearance';
 import { CopyPath } from '@/components/ui/CopyPath';
 import { FileTree } from '@/components/FileTree';
 import { HistoryPane } from '@/components/HistoryPane';
+import { FolderTimeline } from '@/components/FolderTimeline';
 import { ScanProgress } from '@/components/ScanProgress';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -23,7 +24,7 @@ import { useToast } from '@/context/ToastContext';
 import { gsap, dur } from '@/lib/motion';
 import type { FileEntry } from '@/lib/types';
 
-type Tab = 'files' | 'activity' | 'notes';
+type Tab = 'files' | 'timeline' | 'activity' | 'notes';
 
 function NotesTab({ folderId, onOpenFile }: { folderId: number; onOpenFile: (fileId: number) => void }) {
   const [query, setQuery] = useState('');
@@ -209,12 +210,13 @@ export function FolderDetail() {
           ariaLabel={tr('folderViews')}
           options={[
             { value: 'files', label: tr('files'), icon: <FileText size={13} />, count: files?.length },
+            { value: 'timeline', label: tr('folderTimeline'), icon: <History size={13} /> },
             { value: 'activity', label: tr('activity'), icon: <Activity size={13} /> },
             { value: 'notes', label: tr('notes'), icon: <StickyNote size={13} /> },
           ]}
         />
         <div className="flex-1" />
-        {files && files.length > 0 && (
+        {tab === 'files' && files && files.length > 0 && (
           <span className="text-xs text-faint tabular-nums">{tr('versionsTotal', count('versionCount', totalVersions))}</span>
         )}
       </div>
@@ -222,6 +224,11 @@ export function FolderDetail() {
       {folderId != null && <ScanProgress folderId={folderId} />}
 
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
+        {tab === 'timeline' && folder && (
+          <ErrorBoundary label={tr('folderTimeline')}>
+            <FolderTimeline key={folder.id} folderId={folder.id} />
+          </ErrorBoundary>
+        )}
         {tab === 'files' && (
           <ErrorBoundary label={tr('files')}>
             <aside className="w-[292px] shrink-0 flex flex-col border-r border-[hsl(var(--line))] bg-surface-sunken/40">

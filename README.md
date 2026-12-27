@@ -141,7 +141,7 @@ ZFileTimeMachine sits in a gap nothing else fills: **automatic, per-file, local,
 | **Zero Friction** | Add a folder, walk away. Everything else is automatic. You don't think about it until you need it. |
 | **Smart Deduplication** | If ten files share the same content, only one copy is stored. Large projects with many similar files stay lean on disk. |
 | **Safe Rewinding** | Before restoring any file, the app automatically saves its current state first. You can always undo the undo. |
-| **Surgical Control** | Restore one specific file, or all 200 at once. Target the latest version, Nth from latest, or any exact point in time. |
+| **Recovery** | Recover selected file versions or choose a verified saved directory from **Folder timeline**. |
 | **Binary-Aware** | Images, compiled outputs, and binary files are handled separately — tracked but not diffed, with configurable storage limits. |
 | **Lightweight Backend** | Built in Rust. The background watcher uses almost no CPU or RAM even on large folders with thousands of files. |
 
@@ -191,22 +191,36 @@ Found the version you need? Click **Restore this version** (or double-click it, 
 
 ---
 
+### Folder timeline (development branch)
+
+Open a watched folder and choose **Folder timeline**. **Back up folder** takes a manual snapshot. Automatic folders are scanned when monitoring starts, after debounced changes or on the configured schedule. Scroll over the dates to move one verified backup at a time. The oldest visible backup supplies the baseline. A move shows the old path leaving and the new path appearing. Manual and automatic labels describe the trigger independently of the scope.
+
+- A folder manifest records relative paths, directories including empty ones, file lengths and SHA-256 digests. Two scans must agree. Each point pins its own objects in the shared store. Retention runs at capture time independently of per-file history. Watching a large tree can delay other database operations. Close writers before capture or recovery. A double scan cannot provide filesystem-level isolation.
+- **Filtered folder** means exclusions, depth or size limits, or manual-only paths in automatic scans left gaps. Only the saved subset can be exported. Missing or damaged manifests, pins or content invalidate the point. Unreadable entries, unsafe names and links can prevent capture. This format covers ordinary file bytes and paths, excluding permissions, timestamps, alternate streams and link relationships.
+- Prefer **Preview export to empty folder**. Choose an existing empty directory outside all watched folders and app storage. The preview compares the point with the watched folder where available. Export uses exclusive creation, then verifies paths and bytes. If interrupted, preserve the partial export and retry in another empty directory.
+- For a complete tree, **Preview in place** requires a separate confirmation. The app verifies a staged tree, moves the originals (including later additions) into a sibling `ZFTM-rollback-*/originals`, checks them, then installs and checks the chosen tree. It attempts to undo failed moves without overwriting conflicts. Keep the rollback directory until you have checked the result. These moves are not a single atomic operation.
+- To undo a completed restore, stop monitoring and close writers, set the restored contents aside, then move the contents of `originals` back into the empty watched folder. After an interruption keep all three locations, including `staging`. Compare the paths and hashes in `recovery.json` before moving anything. Never merge over conflicting files.
+
+在监控目录中打开 **目录时间轴**，点击 **备份整目录** 可手动保存。自动监控会在启动、变更合并后或定时扫描时记录变化。在左侧日期上滚动即可逐个查看有备份的时点。记录的是普通文件内容和目录结构，含空目录，不包含权限、时间戳、备用数据流或链接关系。大目录的两次扫描可能让其他操作等待，备份或恢复前请先关闭写入程序。
+
+优先将选定时点导出到监控范围外的空目录。含排除项或超限文件的记录仅可导出已保存部分。原位恢复需要额外确认，当前全部原件会移到同级 `ZFTM-rollback-*/originals`。回退时先暂停监控、关闭写入程序，将恢复后的内容另存，再将原件移回空监控目录。多次移动并非原子操作。如中断，请保留监控目录、`originals` 和 `staging`，对照 `recovery.json` 核对路径和哈希，避免覆盖冲突文件。
+
 ### Bulk Recovery
 
 Lost multiple files at once? Bad refactor that touched 80 files? Accidentally deleted a whole folder?
 
-The **Recover Folder** screen lets you:
+**Recover files** uses each file's recorded path and chooses versions independently. A successful count describes individual files. It cannot certify historical directory membership or reconstruct old names or empty folders. Older file-only records stay here. 旧版逐文件选版的成功数只代表文件操作，无法证明当时的目录结构、旧路径或空目录。需要还原目录时请选用独立保存的目录时间点。
 
 - Browse and select any combination of files from a visual checkbox tree
 - Choose a **snapshot point**: latest version, Nth from latest, or any specific date and time
-- Choose a **destination**: export to a new folder *(completely safe, non-destructive)* or restore in place *(replaces current files)*
+- Choose a destination for copies or replace files in place
 - **Preview first** — run a dry run to see exactly what would be written before anything is touched
 - Handle conflicts — skip existing destination files or overwrite them
 - Recover soft-deleted files — if a file was deleted from the watched folder but snapshots exist, it can be restored
 - Filter with ignore patterns — recover everything except `node_modules/`, `target/`, etc.
 
 > [!NOTE]
-> Export mode is completely non-destructive. It copies snapshot content to a new location and never touches your original files. When in doubt, always export first.
+> Prefer an empty export directory outside watched folders. Overwriting conflicts in bulk recovery replaces existing destination files.
 
 ---
 

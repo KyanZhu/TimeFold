@@ -13,6 +13,10 @@ export interface FileDeletedPayload {
   relPath: string;
 }
 
+export function onFolderPoint(cb: (folderId: number) => void): Promise<UnlistenFn> {
+  return listen<number>('folder:point', (e) => cb(e.payload));
+}
+
 export function onSnapshotCreated(cb: (p: SnapshotCreatedPayload) => void): Promise<UnlistenFn> {
   return listen<SnapshotCreatedPayload>('snapshot:created', (e) => cb(e.payload));
 }

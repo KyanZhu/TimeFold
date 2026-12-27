@@ -159,13 +159,19 @@ fn run_watcher_thread<R: Runtime>(
 
     let ignore_matcher = IgnoreMatcher::new(&path, &config.ignore_globs);
     tracing::info!("Watcher started for folder {folder_id} at {path:?}");
+    automatic_point(folder_id, "initial", &db, &cas, &app);
 
     while !stop.load(Ordering::Relaxed) {
         match event_rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Ok(events)) => {
+                let changed = events.iter().any(|e| !matches!(e.event.kind, notify::EventKind::Access(_))
+                    && e.event.paths.iter().any(|p| !ignore_matcher.is_ignored(p,p.is_dir()) && !crate::util::fs::is_temp_file(p)));
                 for event in events {
                     if stop.load(Ordering::Relaxed) { break; }
                     handle_event(folder_id, &path, &event, &config, &db, &cas, &app, &ignore_matcher);
+                }
+                if changed && !stop.load(Ordering::Relaxed) && !matches!(config.trigger, BackupTrigger::Interval { .. }) {
+                    automatic_point(folder_id, "change", &db, &cas, &app);
                 }
             }
             Ok(Err(errs)) => {
@@ -178,6 +184,33 @@ fn run_watcher_thread<R: Runtime>(
     tracing::info!("Watcher stopped for folder {folder_id}");
 }
 
+
+fn automatic_point<R: Runtime>(
+    folder_id: i64,
+    source: &str,
+    db: &Mutex<Connection>,
+    cas: &CasStore,
+    app: &AppHandle<R>,
+) {
+    let result = db
+        .lock()
+        .map_err(|_| AppError::Other("db lock poisoned".into()))
+        .and_then(|conn| crate::snapshot::folder::capture(&conn, cas, folder_id, source));
+    match result {
+        Ok(Some(_)) => {
+            let _ = app.emit("folder:point", folder_id);
+        }
+        Ok(None) => {}
+        Err(e) => emit_error(
+            app,
+            ErrorOccurred {
+                code: "FOLDER_SNAPSHOT".into(),
+                message: e.to_string(),
+                context: format!("folder_id={folder_id}"),
+            },
+        ),
+    }
+}
 
 fn run_interval_thread(
     folder_id: i64,
@@ -255,6 +288,7 @@ fn run_interval_scan<R: Runtime>(
             }
         }
     }
+    automatic_point(folder_id, "interval", db, cas, app);
 }
 
 
@@ -271,6 +305,8 @@ fn handle_event<R: Runtime>(
     use notify::EventKind::*;
     for abs_path in &event.event.paths {
         if abs_path.is_dir() || crate::util::fs::is_temp_file(abs_path) { continue; }
+        if abs_path.ancestors().take_while(|p| p.starts_with(root))
+            .any(|p| p.exists() && crate::snapshot::folder::plain(p).is_err()) { continue; }
         let rel_path = match abs_path.strip_prefix(root) {
             Ok(r) => r.to_string_lossy().replace('\\', "/"),
             Err(_) => continue,
@@ -331,7 +367,7 @@ pub(crate) fn size_skip_reason(config: &FolderConfig, is_binary: bool, file_size
     } else {
         ("text", config.skip_files_larger_than_mb?)
     };
-    (file_size > max_mb * 1024 * 1024).then(|| format!("{kind} file exceeds {max_mb}MB cap"))
+    (file_size > max_mb.saturating_mul(1024 * 1024)).then(|| format!("{kind} file exceeds {max_mb}MB cap"))
 }
 
 fn snapshot_file_inner<R: Runtime>(
@@ -600,7 +636,8 @@ fn collect_recursive(
             Err(_) => continue,
         };
         let path = entry.path();
-        let is_dir = path.is_dir();
+        let Ok(meta) = crate::snapshot::folder::plain(&path) else { continue };
+        let is_dir = meta.is_dir();
         if ignore.is_ignored(&path, is_dir) { continue; }
         if is_dir {
             collect_recursive(root, &path, ignore, out, depth + 1, max_depth)?;
@@ -859,6 +896,61 @@ mod tests {
         let prefs_id = env.file("prefs.plist").id;
         let snaps = repo::list_snapshots(&env.db.lock().unwrap(), prefs_id).unwrap();
         assert_eq!(snaps.len(), 2);
+    }
+
+    #[test]
+    fn watcher_records_empty_directory_creation_and_deletion_without_file_versions() {
+        let env = setup();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (id, root, cfg, db, cas, app, s) = (
+            env.folder_id,
+            env.root.clone(),
+            env.config.clone(),
+            env.db.clone(),
+            env.cas.clone(),
+            env.app.handle().clone(),
+            stop.clone(),
+        );
+        let handle = std::thread::spawn(move || run_watcher_thread(id, root, cfg, db, cas, app, s));
+        let wait_for = |count: i64| {
+            let start = Instant::now();
+            loop {
+                let n: i64 = env
+                    .db
+                    .lock()
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM folder_points WHERE folder_id=?",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                if n >= count {
+                    return true;
+                }
+                if start.elapsed() > Duration::from_secs(5) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let initial = wait_for(1);
+        let empty = env.root.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let created = wait_for(2);
+        std::fs::remove_dir(&empty).unwrap();
+        let deleted = wait_for(3);
+        stop.store(true, Ordering::Relaxed);
+        handle.join().unwrap();
+        assert!(initial && created && deleted);
+        assert!(env.listed().is_empty());
+        let conn = env.db.lock().unwrap();
+        let data =
+            serde_json::to_value(crate::snapshot::folder::timeline(&conn, &env.cas, id).unwrap())
+                .unwrap();
+        assert_eq!(data["points"][0]["source"], "change");
+        assert_eq!(data["points"][0]["entries"][0]["kind"], "removed");
+        assert_eq!(data["points"][1]["entries"][0]["path"], "empty");
     }
 
     #[test]

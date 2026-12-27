@@ -49,3 +49,29 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Only committed scans create points. Never infer membership from files,
+-- rename_events or per-file snapshots, which have different lifetimes.
+CREATE TABLE IF NOT EXISTS folder_points (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    checksum TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_folder_points ON folder_points(folder_id, id DESC);
+
+-- One pin per distinct object in a point, even when multiple paths share it.
+CREATE TABLE IF NOT EXISTS point_objects (
+    point_id INTEGER NOT NULL REFERENCES folder_points(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL REFERENCES cas_refs(content_hash),
+    PRIMARY KEY (point_id, content_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_point_objects ON point_objects(content_hash);
+CREATE TRIGGER IF NOT EXISTS pin_point AFTER INSERT ON point_objects BEGIN
+    UPDATE cas_refs SET ref_count = ref_count + 1 WHERE content_hash = NEW.content_hash;
+END;
+CREATE TRIGGER IF NOT EXISTS unpin_point AFTER DELETE ON point_objects BEGIN
+    UPDATE cas_refs SET ref_count = MAX(0, ref_count - 1) WHERE content_hash = OLD.content_hash;
+END;

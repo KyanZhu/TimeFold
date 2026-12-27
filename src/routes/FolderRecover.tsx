@@ -1,3 +1,4 @@
+import { SnapshotSource } from '@/components/SnapshotSource';
 import { diagnostic } from '@/lib/diagnostic';
 import { tr, count, locale } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +6,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowLeft, Search, X, FolderDown, RotateCcw, CheckCircle2, XCircle, ChevronDown, Eye, FolderOpen,
-  Pin, PinOff, TriangleAlert, Camera, Clock, Undo2, Sparkles, MousePointerClick, Info,
+  Pin, PinOff, TriangleAlert, MousePointerClick, Info,
 } from 'lucide-react';
 import { format } from '@/lib/time';
 import { useQuery } from '@tanstack/react-query';
@@ -51,13 +52,6 @@ function recoverLabel(mode: 'export' | 'restore', total: number) {
   return tr(mode === 'restore' ? 'replace' : 'copy', count('fileCount', total));
 }
 
-const SOURCE: Record<string, { label: string; Icon: typeof Camera | null }> = {
-  change: { get label() { return tr('saved'); }, Icon: null },
-  manual: { get label() { return tr('savedByHand'); }, Icon: Camera },
-  interval: { get label() { return tr('savedOnSchedule'); }, Icon: Clock },
-  'pre-rewind': { get label() { return tr('keptBeforeARestore'); }, Icon: Undo2 },
-  initial: { get label() { return tr('firstVersion'); }, Icon: Sparkles },
-};
 
 type SrcFilter = 'all' | 'change' | 'manual' | 'pre-rewind';
 type Tolerance = 'none' | '1h' | '6h' | '1d';
@@ -172,7 +166,6 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
         ) : list.map((snap, idx) => {
           const active = snap.id === pinnedId;
           const isLatest = idx === 0 && src === 'all';
-          const source = SOURCE[snap.source] ?? { label: snap.source, Icon: null };
           return (
             <button
               key={snap.id}
@@ -183,7 +176,7 @@ function FileSnapshotPanel({ file, pinnedId, onPin, onUnpin, onClose }: {
             >
               <span className={`text-sm tabular-nums ${active ? 'font-medium' : 'text-foreground/85'}`}>{fmt(snap.createdAt)}</span>
               {isLatest && <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">{tr('newest')}</span>}
-              {source.Icon && <source.Icon size={12} className="text-faint" data-tip={source.label} aria-label={source.label} />}
+              <SnapshotSource source={snap.source} />
               <span className="flex-1" />
               <span className="text-2xs text-faint tabular-nums">{fmtBytes(snap.sizeBytes)}</span>
               <Pin size={13} className={`shrink-0 transition-opacity ${active ? 'text-primary' : 'text-faint opacity-0 group-hover:opacity-100'}`} />
@@ -419,6 +412,8 @@ export function FolderRecover() {
           </div>
         </div>
       </header>
+
+      <p className="px-6 pb-3 text-xs text-muted-foreground">{tr('perFileWarning')}</p>
 
       <div className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         <div className="w-[44%] min-w-[300px] max-w-[520px] flex flex-col border-r border-[hsl(var(--line))] bg-surface-sunken/40">
@@ -834,7 +829,7 @@ function PreviewSheet({ result, mode, onClose, onConfirm }: {
           <div key={item.relPath} className="flex items-center gap-3 h-10 px-2.5 rounded-[calc(9px*var(--rs))] hover:bg-foreground/[0.04]">
             <FileIcon path={item.relPath} size={14} className="text-muted-foreground" />
             <span className="text-sm font-mono flex-1 min-w-0 truncate" title={item.relPath}>{item.relPath}</span>
-            {item.snapshotSource && SOURCE[item.snapshotSource]?.Icon && (() => { const I = SOURCE[item.snapshotSource!].Icon!; return <I size={12} className="text-faint" aria-label={SOURCE[item.snapshotSource!].label} />; })()}
+            {item.snapshotAt != null && <SnapshotSource source={item.snapshotSource} />}
             {item.snapshotAt && <span className="text-xs text-muted-foreground tabular-nums shrink-0">{fmt(item.snapshotAt)}</span>}
             {item.sizeBytes != null && <span className="text-2xs text-faint tabular-nums w-14 text-right shrink-0">{fmtBytes(item.sizeBytes)}</span>}
           </div>

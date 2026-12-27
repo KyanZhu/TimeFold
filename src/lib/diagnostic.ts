@@ -4,6 +4,8 @@ import en from '../locales/en.json';
 // These are the existing command and recovery response formats. Only parse
 // known envelopes. Paths, OS errors and hash diagnostics remain opaque.
 const keys = [
+  'unsafeFolder', 'invalidManifest', 'folderRace', 'zeroRetention', 'emptyTarget',
+  'excludedTarget', 'confirmTarget', 'inspectRollback',
   'missingPin', 'missingPoint', 'destinationExists', 'readVersion', 'protection',
   'cannotVerify', 'noBackup', 'noMatch', 'backupLost', 'duringBackup', 'hashMismatch',
   'binaryCap', 'textCap', 'pathMissing', 'notDirectory', 'alreadyWatched', 'ownFolder',
@@ -25,7 +27,7 @@ export function diagnostic(error: unknown, nested = false): string {
     const match = regex.exec(original);
     if (!match) continue;
     const values = match.slice(1);
-    if (['readVersion', 'protection', 'cannotVerify', 'noBackup'].includes(key)) {
+    if (['readVersion', 'protection', 'cannotVerify', 'noBackup', 'inspectRollback'].includes(key)) {
       const last = values.length - 1;
       values[last] = diagnostic(values[last], true);
     }

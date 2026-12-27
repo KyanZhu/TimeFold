@@ -130,12 +130,12 @@ pub fn run_integrity_check(state: State<AppState>) -> Result<repo::IntegrityResu
     let mut result = repo::run_db_integrity_check(&conn).map_err(|e| e.to_string())?;
 
     let hashes: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT DISTINCT content_hash FROM snapshots").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT content_hash FROM snapshots UNION SELECT content_hash FROM point_objects").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
         rows.filter_map(|r| r.ok()).collect()
     };
     result.cas_checked = hashes.len() as u64;
-    result.cas_missing = hashes.iter().filter(|h| !state.cas.exists(h)).count() as u64;
+    result.cas_missing = hashes.iter().filter(|h| state.cas.get_verified(h).is_err()).count() as u64;
     Ok(result)
 }
 

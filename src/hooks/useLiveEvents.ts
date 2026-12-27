@@ -28,6 +28,10 @@ export function useLiveEvents() {
     }
 
     const unsubs = [
+      events.onFolderPoint((folderId) => {
+        qc.invalidateQueries({ queryKey: ['folder-timeline', folderId] });
+        qc.invalidateQueries({ queryKey: ['cas-size'] });
+      }),
       events.onSnapshotCreated((p) => {
         qc.invalidateQueries({ queryKey: ['snapshots', p.file_id] });
         qc.invalidateQueries({ queryKey: ['line-stats', p.file_id] });

@@ -39,7 +39,7 @@ pub fn protected_prefixes_in(root: &Path) -> Vec<String> {
     out
 }
 
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         let s = path.to_string_lossy();
@@ -79,6 +79,22 @@ pub struct IgnoreMatcher {
 }
 
 impl IgnoreMatcher {
+    pub fn checked(root: &Path, globs: &[String]) -> Result<Self, crate::AppError> {
+        let mut builder = GitignoreBuilder::new(root);
+        for glob in globs {
+            builder
+                .add_line(None, glob)
+                .map_err(|e| crate::AppError::Other(e.to_string()))?;
+        }
+        let inner = builder
+            .build()
+            .map_err(|e| crate::AppError::Other(e.to_string()))?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            inner,
+        })
+    }
+
     pub fn new(root: &Path, globs: &[String]) -> Self {
         let mut builder = GitignoreBuilder::new(root);
         for glob in globs {

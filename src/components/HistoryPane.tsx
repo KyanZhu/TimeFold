@@ -1,3 +1,4 @@
+import { SnapshotSource } from '@/components/SnapshotSource';
 import { diagnostic } from '@/lib/diagnostic';
 import { tr, locale, count } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +6,7 @@ import { format } from '@/lib/time';
 import { isToday, isYesterday } from 'date-fns';
 import { ago } from '@/lib/time';
 import {
-  Camera, Clock, Undo2, Sparkles, Pause, Play, Copy, Check, RotateCcw, Maximize2, Search, X, History, Pencil, ScrollText as WholeFileIcon,
+  Camera, Pause, Play, Copy, Check, RotateCcw, Maximize2, Search, X, History, Pencil, ScrollText as WholeFileIcon,
 } from 'lucide-react';
 import type { FileEntry, Snapshot } from '@/lib/types';
 import {
@@ -28,13 +29,6 @@ import { usePref, PREF_WHOLE_FILE } from '@/lib/prefs';
 
 type Range = 'all' | 'today' | 'week';
 
-const SOURCE: Record<string, { label: string; Icon: typeof Camera | null }> = {
-  change: { get label() { return tr('saved'); }, Icon: null },
-  manual: { get label() { return tr('savedByHand'); }, Icon: Camera },
-  interval: { get label() { return tr('savedOnSchedule'); }, Icon: Clock },
-  'pre-rewind': { get label() { return tr('keptBeforeARestore'); }, Icon: Undo2 },
-  initial: { get label() { return tr('firstVersion'); }, Icon: Sparkles },
-};
 
 function dayLabel(ts: number) {
   const d = new Date(ts);
@@ -423,7 +417,6 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
           <p data-day className={`relative z-10 px-3 pb-1.5 text-2xs font-medium text-faint ${gi === 0 ? 'pt-1' : 'pt-4'}`}>{g.label}</p>
           {g.items.map((s, idx) => {
             const st = statsById.get(s.id);
-            const src = SOURCE[s.source] ?? { label: s.source, Icon: null };
             const isCurrent = s.id === current?.id;
             const isSel = s.id === selectedId;
             const lastInGroup = idx === g.items.length - 1;
@@ -453,7 +446,6 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
                     </time>
                     {gi === 0 && g.label === tr('today') && <span className="text-2xs text-faint truncate">{ago(s.createdAt)}</span>}
                     <div className="flex-1" />
-                    {src.Icon && <src.Icon size={12} className="text-faint shrink-0" data-tip={src.label} aria-label={src.label} />}
                     {isCurrent && (
                       <span data-flip-id="current-badge" className="shrink-0 h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-semibold bg-primary text-primary-foreground">
                         {tr('current')}
@@ -471,6 +463,9 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
                         <span className="text-faint">{s.deltaBytes === 0 ? fmtSize(s.sizeBytes) : `${s.deltaBytes > 0 ? '+' : ''}${fmtSize(s.deltaBytes)}`}</span>
                       )}
                     </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-muted-foreground mt-1">
+                    <SnapshotSource source={s.source} /><span className="text-2xs">{tr('singleFileScope')}</span>
                   </div>
                   {s.note && <p className="text-xs text-muted-foreground mt-1 line-clamp-2 leading-snug">{s.note}</p>}
                 </div>

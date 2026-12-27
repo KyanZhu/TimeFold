@@ -227,7 +227,8 @@ pub(crate) fn run_bulk_recover(
             let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
             if let Some(ref pfs) = args.per_file_snapshots {
                 if let Some(&sid) = pfs.get(&file.rel_path) {
-                    (repo::get_snapshot(&conn, sid)?, Some(sid))
+                    // A stale selection must never apply another file's bytes.
+                    (repo::get_snapshot(&conn, sid)?.filter(|s| s.file_id == file.id), Some(sid))
                 } else {
                     (resolve_snapshot_point(&conn, file.id, &args.snapshot_point)?, None)
                 }

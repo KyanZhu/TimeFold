@@ -165,6 +165,20 @@ fn size_skip_blocks_restore_but_allows_export_and_explicit_opt_out() {
 }
 
 #[test]
+fn mismatched_file_pin_never_counts_as_a_success() {
+    let c = Case::new();
+    let state = c.app.state::<AppState>();
+    let other = repo::upsert_file(&state.db.lock().unwrap(), c.folder_id, "other", false, None, 0).unwrap();
+    state.db.lock().unwrap().execute("UPDATE snapshots SET file_id=? WHERE id=?",
+        rusqlite::params![other.id, c.old.id]).unwrap();
+    for dry_run in [true, false] {
+        let r = c.bulk(RecoverMode::Restore, dry_run);
+        assert_eq!((r.succeeded, r.bytes_written, r.failed.len()), (0, 0, 1));
+        assert_eq!(fs::read(&c.path).unwrap(), CURRENT);
+    }
+}
+
+#[test]
 fn missing_snapshot_object_blocks_restore_and_preview() {
     let c = Case::new();
     fs::remove_file(c.blob(OLD)).unwrap();

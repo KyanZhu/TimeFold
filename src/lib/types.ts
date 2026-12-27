@@ -51,7 +51,7 @@ export interface FileEntry {
   lastSnapshotAt: number | null;
 }
 
-export type SnapshotSource = 'change' | 'interval' | 'manual' | 'pre-rewind';
+export type SnapshotSource = 'change' | 'interval' | 'manual' | 'pre-rewind' | 'initial' | (string & {});
 
 export interface Snapshot {
   id: number;

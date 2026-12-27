@@ -1,0 +1,61 @@
+use crate::{
+    snapshot::folder::{self, Preview, Request, Timeline},
+    store::cas::CasStore,
+    AppError, AppState,
+};
+use rusqlite::Connection;
+use tauri::State;
+
+async fn run<T: Send + 'static>(
+    state: State<'_, AppState>,
+    operation: impl FnOnce(&Connection, &CasStore) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, String> {
+    let db = state.db_arc();
+    let cas = state.cas.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.lock().map_err(|_| "db lock poisoned")?;
+        operation(&conn, &cas).map_err(String::from)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn folder_timeline(
+    folder_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Timeline, String> {
+    run(state, move |db, cas| folder::timeline(db, cas, folder_id)).await
+}
+
+#[tauri::command]
+pub async fn capture_folder(
+    folder_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<i64>, String> {
+    run(state, move |db, cas| {
+        folder::capture(db, cas, folder_id, "manual")
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_folder(
+    request: Request,
+    state: State<'_, AppState>,
+) -> Result<Preview, String> {
+    run(state, move |db, cas| folder::preview(db, cas, &request)).await
+}
+
+#[tauri::command]
+pub async fn restore_folder(
+    request: Request,
+    token: String,
+    confirm_in_place: bool,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    run(state, move |db, cas| {
+        folder::restore(db, cas, &request, &token, confirm_in_place)
+    })
+    .await
+}

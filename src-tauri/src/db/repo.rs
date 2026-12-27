@@ -157,7 +157,7 @@ fn map_snapshot(row: &Row) -> rusqlite::Result<Snapshot> {
         content_hash: row.get(2)?,
         size_bytes: row.get(3)?,
         delta_bytes: row.get(4)?,
-        source: row.get(5)?,
+        source: row.get::<_,Option<String>>(5)?.unwrap_or_default(),
         created_at: row.get(6)?,
         note: row.get(7)?,
     })
@@ -702,7 +702,8 @@ pub fn decrement_cas_refs_batch(conn: &Connection, hashes: &[String]) -> Result<
 
 pub fn list_orphaned_cas(conn: &Connection) -> Result<Vec<String>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT content_hash FROM cas_refs WHERE ref_count = 0"
+        "SELECT content_hash FROM cas_refs WHERE ref_count = 0
+         AND NOT EXISTS (SELECT 1 FROM point_objects p WHERE p.content_hash = cas_refs.content_hash)"
     )?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     rows.map(|r| r.map_err(AppError::Database)).collect()
@@ -925,6 +926,7 @@ pub fn purge_files_under(conn: &Connection, folder_id: i64, path_prefix: &str) -
         }
         let still_used: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM snapshots WHERE content_hash = ?1)
+                 OR EXISTS(SELECT 1 FROM point_objects WHERE content_hash = ?1)
                  OR EXISTS(SELECT 1 FROM cas_refs WHERE content_hash = ?1 AND ref_count > 0)",
             params![hash],
             |r| r.get(0),

@@ -59,10 +59,9 @@ fn cleanup_test_folder(conn: &Connection, cas: &Arc<CasStore>, folder_id: i64) {
     let _ = conn.execute("DELETE FROM files WHERE folder_id = ?", rusqlite::params![folder_id]);
     let _ = conn.execute("DELETE FROM folders WHERE id = ?", rusqlite::params![folder_id]);
 
-    for hash in &hashes {
-        let _ = conn.execute("DELETE FROM cas_refs WHERE content_hash = ?", rusqlite::params![hash]);
-        let _ = cas.remove(hash);
-    }
+    // Test objects may be shared with a retained folder point.
+    let _ = repo::decrement_cas_refs_batch(conn, &hashes);
+    let _ = crate::snapshot::retention::gc(conn, cas);
 }
 
 fn count_snapshots_for_file(conn: &Connection, folder_id: i64, rel_path: &str) -> usize {
