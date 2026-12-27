@@ -19,20 +19,25 @@ const problems = [
   'storageAccessDenied', 'storageCopySpace', 'storageWalUnverified', 'storageRollbackJournal',
   'storageWalMissing', 'storageDatabaseInvalid',
   'storageWalIndexSize', 'storageWalIndexHeader', 'storageWalIndexCommit',
+  'storageWalIndexSplit', 'storageWalIndexResidual', 'storageWalIndexEndian',
+  'storageWalIndexVersion', 'storageWalIndexUninitialized', 'storageWalIndexRebuild', 'storageWalIndexMap',
   'storageWalCheckpoint', 'storageWalFrameSize', 'storageWalNoCommit',
   'storageWalCurrentTail', 'storageWalTailUnproven',
   'storageVerificationFailed',
 ] as const;
 
 export function selectionProblem(error: string, conflict = false) {
-  const [code, detail, extra] = error.split('|');
+  const [code, detail, ...extra] = error.split('|');
   const key = problems.find(value => value === code);
-  const diagnostic = key?.startsWith('storageWal') && !extra && detail &&
-    /^TFW1 w=\d+ s=-?\d+ p=\d+ i=-?\d+ f=-?\d+ c=-?\d+ b=-?\d+$/.test(detail)
-    ? key + ' ' + detail : '';
+  const counters = key?.startsWith('storageWal') && !extra.length && detail
+    ? /^TFW1 w=\d+ s=-?\d+ p=\d+ i=-?\d+ f=(-?\d+) c=(-?\d+) b=(-?\d+)$/.exec(detail) : null;
+  const diagnostic = counters ? key + ' ' + detail : '';
+  const inspection = counters && key?.startsWith('storageWalIndex') && Number(counters[1]) > 0
+    && counters[1] === counters[2] && counters[3] === '0' ? tr('walIndexInspection', counters[1]) : '';
   return {
     message: key ? tr(key) : conflict ? tr('storageVerificationFailed') : error,
     diagnostic,
+    inspection,
   };
 }
 
@@ -41,7 +46,7 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
   const [plan, setPlan] = useState<LibrarySelection>();
   const [error, setError] = useState(initialError ?? '');
   const lastFolder = useRef<string>();
-  const { message, diagnostic } = selectionProblem(error, conflict);
+  const { message, diagnostic, inspection } = selectionProblem(error, conflict);
   const [copied, setCopied] = useState(false);
   const diagnosticText = useRef<HTMLInputElement>(null);
 
@@ -112,6 +117,7 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
       {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', message)}</p>}
       {diagnostic && <div className="space-y-1">
+        {inspection && <p className="text-xs text-muted-foreground select-text">{inspection}</p>}
         <input ref={diagnosticText} readOnly value={diagnostic} aria-label={tr('walDiagnostic')}
           className="w-full font-mono text-xs bg-transparent select-text" onFocus={e => e.currentTarget.select()} />
         <Button size="sm" onClick={() => void copyDiagnostic()}>

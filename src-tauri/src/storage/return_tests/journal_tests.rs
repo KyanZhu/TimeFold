@@ -2,6 +2,8 @@ use super::*;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod index_tests;
+
 const MODE: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_MODE";
 const LIB: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_PATH";
 
@@ -73,6 +75,21 @@ fn writer_process() {
     repo::set_setting(&db, "test", "committed").unwrap();
     match mode.as_str() {
         "closed" => return,
+        "large-index" => {
+            db.execute_batch("PRAGMA synchronous=NORMAL").unwrap();
+            for n in 0..4065 {
+                repo::set_setting(&db, "test", &n.to_string()).unwrap();
+            }
+            repo::set_setting(&db, "test", "committed").unwrap();
+        }
+        "deferred-close" => {
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+            return;
+        }
         "checkpoint" => {
             let (busy, frames, copied): (i64, i64, i64) = db
                 .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
@@ -83,7 +100,7 @@ fn writer_process() {
         }
         "abrupt" | "wal-only" => (),
         "truncate" => db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap(),
-        "history" | "reuse" | "reuse-twice" | "reuse-spill" | "history-spill" => {
+        "history" | "reuse" | "reuse-twice" | "reuse-spill" | "history-spill" | "reuse-split" => {
             let watched = root.parent().unwrap().join("watched");
             fs::create_dir(&watched).unwrap();
             let add = |path: &Path| {
@@ -107,10 +124,20 @@ fn writer_process() {
             folder::capture_manual(&db, &cas, id, Some("point note"))
                 .unwrap()
                 .unwrap();
-            db.execute_batch(
-                "UPDATE files SET note='file note'; UPDATE snapshots SET note='version note'",
-            )
-            .unwrap();
+            db.execute_batch("UPDATE files SET note='file note'")
+                .unwrap();
+            if mode == "reuse-split" {
+                // Capture an actual previous commit just before the latest note.
+                use std::io::Read;
+                let mut header = [0; 48];
+                fs::File::open(root.join("db.sqlite-shm"))
+                    .unwrap()
+                    .read_exact(&mut header)
+                    .unwrap();
+                fs::write(root.parent().unwrap().join("previous"), header).unwrap();
+            }
+            db.execute_batch("UPDATE snapshots SET note='version note'")
+                .unwrap();
             if mode.ends_with("spill") {
                 db.execute_batch("PRAGMA cache_size=2;BEGIN IMMEDIATE")
                     .unwrap();
@@ -171,8 +198,15 @@ fn reuse_preview() {
 // Independent normal-mode SQLite reader of the closed fixture, without
 // calling the product's snapshot, WAL parser or exclusive checkpoint.
 fn reference_digest(root: &Path) -> (String, i64) {
+    reference_files(root, true)
+}
+
+fn reference_files(root: &Path, with_index: bool) -> (String, i64) {
     let reference = tempfile::tempdir().unwrap();
     for name in ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"] {
+        if !with_index && name == "db.sqlite-shm" {
+            continue;
+        }
         fs::copy(root.join(name), reference.path().join(name)).unwrap();
     }
     let db = Connection::open(reference.path().join("db.sqlite")).unwrap();
@@ -236,16 +270,24 @@ fn committed_history_in_both_directions() {
         (true, "history"),
         (false, "reuse-twice"),
         (true, "reuse"),
+        (false, "reuse-split"),
+        (true, "reuse-split"),
     ] {
         let (_tmp, local, old, new) = dual();
         let (chosen, other) = if legacy { (&old, &new) } else { (&new, &old) };
         let main = fs::read(chosen.join("db.sqlite")).unwrap();
         assert!(writer(chosen, mode).status().unwrap().success());
+        if mode == "reuse-split" {
+            index_tests::split(chosen, legacy);
+        }
         if mode == "history" {
             assert_eq!(main, fs::read(chosen.join("db.sqlite")).unwrap());
         }
         let before = contents(&local);
         let (expected, _) = reference_digest(chosen);
+        if mode == "reuse-split" {
+            assert_eq!(reference_files(chosen, false), (expected.clone(), 26));
+        }
         let mut s = conflict(&local, &old);
         drop(s.preview_selection(chosen, None).unwrap());
         let plan = s.preview_selection(chosen, None).unwrap();

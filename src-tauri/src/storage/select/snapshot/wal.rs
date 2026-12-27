@@ -2,6 +2,7 @@
 //! Use the bundled SQLite 3.45 format. This only validates evidence against
 //! SQLite's decision. Never apply, rewrite or truncate any frames ourselves.
 use super::*;
+mod index;
 use std::io::{Read, Seek, SeekFrom};
 
 fn be(b: &[u8]) -> u32 {
@@ -48,45 +49,6 @@ impl Evidence {
             "storageWal{reason}|TFW1 w={} s={} p={} i={} f={} c={} b={}",
             self.wal, self.shm, self.page, self.indexed, self.frames, self.copied, self.busy
         ))
-    }
-
-    fn index(&mut self, f: &mut fs::File) -> Result<Option<[u8; 48]>> {
-        self.shm = f.metadata()?.len() as i64;
-        if self.shm == 0 {
-            return Ok(None);
-        }
-        if self.shm < 32768 || self.shm % 32768 != 0 {
-            return self.reject("IndexSize");
-        }
-        f.rewind()?;
-        let mut h = [0; 48];
-        let mut second = [0; 48];
-        f.read_exact(&mut h)?;
-        f.read_exact(&mut second)?;
-        if h != second {
-            return self.reject("IndexHeader");
-        }
-        if h == [0; 48] {
-            let mut buf = [0; 4096];
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    return Ok(None);
-                }
-                if buf[..n].iter().any(|b| *b != 0) {
-                    return self.reject("IndexHeader");
-                }
-            }
-        }
-        if native(&h) != 3007000
-            || h[12] != 1
-            || checksum([0, 0], &h[..40], cfg!(target_endian = "big"))
-                != [native(&h[40..]), native(&h[44..])]
-        {
-            return self.reject("IndexHeader");
-        }
-        self.indexed = native(&h[16..]) as i64;
-        Ok(Some(h))
     }
 
     fn verify(&self, wal: &mut fs::File, index: Option<[u8; 48]>) -> Result<()> {
@@ -196,9 +158,11 @@ impl Evidence {
 
 pub(super) fn check(
     conn: &Connection,
-    wal: &mut fs::File,
+    dir: &Path,
+    pair: &mut [(&str, fs::File)],
     shm: Option<&mut fs::File>,
 ) -> Result<()> {
+    let wal = &mut pair[1].1;
     let mut info = Evidence {
         wal: wal.metadata()?.len(),
         shm: -1,
@@ -208,15 +172,23 @@ pub(super) fn check(
         copied: -1,
         busy: -1,
     };
-    let index = match shm {
-        Some(f) => info.index(f)?,
-        None => None,
-    };
     conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
     info.page = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
     (info.busy, info.frames, info.copied) =
         conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
-    info.verify(wal, index)
+    // Collect SQLite counters even if the source index cannot be trusted.
+    let Some(source) = shm else {
+        return info.verify(wal, None);
+    };
+    let index = info.index(source, wal)?;
+    info.verify(wal, index.as_ref().map(|i| i.head))?;
+    if let Some(i) = index {
+        info.bounds(source)?;
+        if i.rebuild {
+            info.corroborate(dir, pair, conn, source, i.head)?;
+        }
+    }
+    Ok(())
 }
