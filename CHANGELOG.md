@@ -3,7 +3,7 @@
 TimeFold builds on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by TheHolyOneZ.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [0.3.3] — 2026-12-27 (local test build)
+## [0.3.3] — 2026-12-27
 
 ### Changed
 
@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Upgrade
 
-Back up the complete closed 0.3.2 library before testing. Existing file versions and notes remain available. Folder snapshots begin with a new scan. Do not alternate binaries. See [storage recovery](docs/storage-migration.md).
+Close TimeFold and back up the entire 0.3.2 library before upgrading. Existing file versions and notes remain available. Folder snapshots begin with a new scan. Do not alternate binaries. See [storage recovery](docs/storage-migration.md).
 
 ## [0.3.2] — 2026-12-27
 

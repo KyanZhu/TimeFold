@@ -52,7 +52,6 @@ export function About() {
             <h1 data-reveal className="text-3xl font-semibold tracking-tight mt-7">TimeFold</h1>
             <p data-reveal className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
               {version && <span className="tabular-nums">{tr('version')} {version}</span>}
-              <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">{tr('beta')}</span>
               <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] flex items-center gap-1 text-2xs font-semibold bg-primary/10 text-primary">
                 <GitFork size={12} aria-hidden /> {tr('forkBadge')}
               </span>

@@ -343,7 +343,6 @@
   "h": "{0} h",
   "d": "{0} d",
   "version": "Version",
-  "beta": "Test build",
   "forkBadge": "Fork",
   "aboutDescription": "An undo button for your files. Point it at a folder and each file in it is kept every time it changes, so you can bring back any earlier version. Everything stays on your computer. No git, no cloud, nothing to remember.",
   "forkAttribution": "TimeFold is based on TheHolyOneZ’s ZFileTimeMachine and is independently maintained by KyanZhu.",

@@ -371,16 +371,21 @@ def settings_and_about(browser):
         page.add_init_script(MOCK + ("window.lang='zh-CN';" if zh else ""))
         lang = "zh" if zh else "en"
         page.goto("https://fixture.invalid/about")
-        expect(page.get_by_text("试用版" if zh else "Test build", exact=True)).to_be_visible()
         expect(page).to_have_title("TimeFold")
         expect(page.get_by_role("heading", name="TimeFold", exact=True)).to_be_visible()
-        expect(page.locator("main")).to_contain_text("0.3.3")
+        expect(page.get_by_text("版本 0.3.3" if zh else "Version 0.3.3", exact=True)).to_be_visible()
+        expect(page.locator("main")).not_to_contain_text(re.compile(r"试用版|Test build|\bbeta\b", re.I))
         expect(page.locator("main")).to_contain_text("GPL-3.0")
         for text in (["本版维护者 · KyanZhu", "原作者 · TheHolyOneZ"] if zh else
                      ["Fork maintainer · KyanZhu", "Original author · TheHolyOneZ"]):
             expect(page.get_by_text(text, exact=True)).to_be_visible()
-        page.get_by_text("本版源代码" if zh else "Source code for this fork", exact=True).click()
-        assert page.evaluate("calls.find(c=>c.cmd==='open_path').args.path") == "https://github.com/KyanZhu/TimeFold"
+        for label, path in [
+            ("本版源代码" if zh else "Source code for this fork", "KyanZhu/TimeFold"),
+            ("上游项目仓库" if zh else "Upstream repository", "TheHolyOneZ/ZFileTimeMachine"),
+            ("TheHolyOneZ 的 GitHub 主页" if zh else "TheHolyOneZ on GitHub", "TheHolyOneZ"),
+        ]:
+            page.get_by_text(label, exact=True).click()
+            assert page.evaluate("calls.filter(c=>c.cmd==='open_path').at(-1).args.path") == f"https://github.com/{path}"
         if getenv("ZFTM_UI_EVIDENCE"):
             page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"about-{lang}.png")
         page.goto("https://fixture.invalid/settings")
