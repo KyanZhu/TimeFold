@@ -1,0 +1,169 @@
+use super::*;
+use crate::{config, store::cas::CasStore, watcher::supervisor, AppState};
+use std::sync::{Arc, OnceLock};
+use tauri::{AppHandle, Manager, State};
+
+#[derive(Serialize, Clone)]
+pub struct Notice {
+    source: PathBuf,
+    target: PathBuf,
+    pub(super) error: Option<String>,
+}
+impl Notice {
+    pub(super) fn new(plan: Plan, error: Option<String>) -> Self {
+        Self {
+            source: plan.source,
+            target: plan.target,
+            error,
+        }
+    }
+}
+type Response<T> = std::result::Result<T, String>;
+#[derive(Default)]
+pub struct Startup(OnceLock<Response<Option<Notice>>>);
+
+#[tauri::command]
+pub async fn storage_ready(state: State<'_, Startup>) -> Response<Option<Notice>> {
+    loop {
+        if let Some(result) = state.0.get() {
+            return result.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[tauri::command]
+pub fn storage_quit(app: AppHandle) {
+    app.exit(0)
+}
+
+#[derive(Serialize)]
+pub struct Location {
+    path: PathBuf,
+    default: bool,
+}
+
+#[tauri::command]
+pub fn storage_location(storage: State<Mutex<Storage>>) -> Response<Location> {
+    let s = storage.lock().map_err(|_| CHANGED)?;
+    s.record.active.check()?;
+    Ok(Location {
+        path: s.record.active.path.clone(),
+        default: s.record.active.default,
+    })
+}
+
+#[tauri::command]
+pub async fn preview_storage(app: AppHandle, chosen: Option<PathBuf>) -> Response<Plan> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let storage = app.state::<Mutex<Storage>>();
+        let s = storage.lock().map_err(|_| CHANGED)?;
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(|_| CHANGED)?;
+        s.plan(&conn, chosen).map_err(String::from)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn migrate_storage(app: AppHandle, plan: Plan) -> Response<()> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let storage = handle.state::<Mutex<Storage>>();
+        let mut s = storage.lock().map_err(|_| CHANGED)?;
+        let state = handle.state::<AppState>();
+        let conn = state.db.lock().map_err(|_| CHANGED)?;
+        s.queue(&conn, plan).map_err(String::from)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    // Explicit quit. The next launch performs the copy even after a crash.
+    if let Ok(mut supervisor) = app.state::<AppState>().supervisor.lock() {
+        supervisor.stop_all();
+    }
+    app.exit(0);
+    Ok(())
+}
+
+pub fn launch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| initialize(&app)))
+            .unwrap_or_else(|_| Err(CHANGED.to_string()));
+        if !matches!(result, Ok(None)) {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+            }
+        }
+        let _ = app.state::<Startup>().0.set(result);
+    });
+}
+
+fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
+    let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
+        .ok_or(CHANGED)?;
+    let default = dirs.data_local_dir();
+    let (storage, conn, notice) =
+        Storage::start(default).map_err(|e| format!("{} — {e}", default.display()))?;
+    ignore::protect_path(&receipts(&storage.default));
+    for lib in &storage.history {
+        ignore::protect_path(&lib.path);
+    }
+    let library = storage.record.active.clone();
+    let data_dir = library.path.clone();
+    let close_to_tray = db::repo::get_setting(&conn, "global_settings")?
+        .and_then(|j| serde_json::from_str::<config::GlobalSettings>(&j).ok())
+        .map(|s| s.close_to_tray)
+        .unwrap_or(true);
+    let cas = Arc::new(CasStore::managed(library.clone()));
+    let folders = db::repo::list_folders(&conn)?;
+    db::repo::purge_stale_deletions(&conn)?;
+    for folder in &folders {
+        supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));
+    }
+    let db = Arc::new(Mutex::new(conn));
+    app.manage(Mutex::new(storage));
+    app.manage(AppState {
+        db: db.clone(),
+        cas: cas.clone(),
+        activity_log_path: data_dir.join("activity.log"),
+        data_dir,
+        supervisor: Mutex::new(supervisor::Supervisor::new()),
+        close_to_tray: Arc::new(Mutex::new(close_to_tray)),
+    });
+    let state = app.state::<AppState>();
+    let mut supervisor = state.supervisor.lock().map_err(|_| CHANGED)?;
+    for folder in folders {
+        let path = PathBuf::from(folder.path);
+        if !folder.paused && path.exists() {
+            supervisor.start_folder(
+                folder.id,
+                path,
+                folder.config,
+                db.clone(),
+                cas.clone(),
+                app.clone(),
+            );
+        }
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use tauri_plugin_dialog::DialogExt;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            if let Err(e) = library.check() {
+                if let Ok(mut sup) = app.state::<AppState>().supervisor.lock() {
+                    sup.stop_all();
+                }
+                let message=format!(
+                    "Storage unavailable. Reconnect the drive and reopen the app.\n存储不可用。请重新连接磁盘并重新打开应用。\n{}\n{e}",
+                    library.path.display()
+                );
+                app.dialog().message(message).blocking_show();
+                app.exit(1);
+                break;
+            }
+        }
+    });
+    Ok(notice)
+}

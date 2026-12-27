@@ -387,6 +387,9 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
         return Ok(None);
     }
 
+    if ignore::is_protected(&ignore::strip_verbatim(abs_path.canonicalize()?)) {
+        return Ok(None);
+    }
     let metadata = abs_path.metadata()?;
     let file_size = metadata.len();
     let last_modified = metadata
@@ -715,6 +718,7 @@ pub fn now_unix() -> i64 {
 pub fn append_activity_log<R: Runtime>(app: &AppHandle<R>, action: &str, rel_path: Option<&str>, reason: Option<&str>) {
     let state = app.state::<crate::AppState>();
     let path = &state.activity_log_path;
+    if state.cas.check_library().is_err() || crate::storage::paths::check_components(path).is_err() { return; }
     let ts = {
         use std::time::{SystemTime, UNIX_EPOCH};
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();

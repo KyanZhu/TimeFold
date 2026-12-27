@@ -50,14 +50,11 @@ pub async fn add_folder(
     }
 
 
-    let canonical = folder_path.canonicalize().unwrap_or_else(|_| folder_path.clone());
+    ignore::check_watch(&folder_path)?;
+    let canonical = folder_path.canonicalize().map_err(|e| e.to_string())?;
     let canonical_str = normalize_canonical(canonical);
 
-    if ignore::is_protected(&folder_path) || ignore::is_protected(Path::new(&canonical_str)) {
-        return Err(format!(
-            "This is the folder where ZFileTimeMachine keeps its own snapshots, so it can't be watched: {canonical_str}"
-        ));
-    }
+    let folder_path = PathBuf::from(&canonical_str);
 
     let existing = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
@@ -119,6 +116,12 @@ pub async fn add_folder(
     Ok(folder)
 }
 
+fn validate_watch(conn: &rusqlite::Connection, id: i64) -> Result<(), String> {
+    let path: String = conn.query_row("SELECT path FROM folders WHERE id=?1", [id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    ignore::check_watch(Path::new(&path))
+}
+
 #[tauri::command]
 pub async fn update_folder_config(
     id: i64,
@@ -128,6 +131,7 @@ pub async fn update_folder_config(
 ) -> Result<Folder, String> {
     let folder = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
+        validate_watch(&conn, id)?;
         repo::update_folder_config(&conn, id, &config).map_err(|e| e.to_string())?;
         repo::get_folder(&conn, id)
             .map_err(|e| e.to_string())?
@@ -184,6 +188,7 @@ pub async fn toggle_folder_pause(
 ) -> Result<Folder, String> {
     {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
+        if !paused { validate_watch(&conn, id)?; }
         repo::toggle_folder_pause(&conn, id, paused).map_err(|e| e.to_string())?;
     }
     let folder = {
@@ -214,6 +219,7 @@ pub async fn undelete_folder(
 ) -> Result<Folder, String> {
     {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
+        validate_watch(&conn, id)?;
         repo::undelete_folder(&conn, id).map_err(|e| e.to_string())?;
     }
     let folder = {

@@ -1,0 +1,248 @@
+use super::*;
+use rusqlite::{
+    backup::{Backup, StepResult},
+    types::ValueRef,
+};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Read;
+
+// Keep the inventory open-ended for future snapshot manifests and auxiliary
+// files. SQLite owns its sidecars. Control records and identity are local.
+type Inventory = BTreeMap<PathBuf, Option<u64>>;
+
+fn collect(base: &Path, rel: &Path, out: &mut Inventory) -> Result<()> {
+    for entry in fs::read_dir(base.join(rel))? {
+        let path = rel.join(entry?.file_name());
+        if path == Path::new(LOG)
+            || path == Path::new(MARKER)
+            || [
+                "db.sqlite",
+                "db.sqlite-wal",
+                "db.sqlite-shm",
+                "db.sqlite-journal",
+            ]
+            .iter()
+            .any(|name| path == Path::new(name))
+        {
+            continue;
+        }
+        let m = paths::plain(&base.join(&path))?;
+        out.insert(path.clone(), m.is_file().then_some(m.len()));
+        if m.is_dir() {
+            collect(base, &path, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn inventory(base: &Path) -> Result<Inventory> {
+    let mut out = Inventory::new();
+    collect(base, Path::new(""), &mut out)?;
+    Ok(out)
+}
+
+pub(super) fn estimate(base: &Path, conn: &Connection) -> Result<u64> {
+    let pages: i64 = conn.query_row(
+        "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(inventory(base)?
+        .values()
+        .flatten()
+        .fold(pages as u64, |total, len| total.saturating_add(*len)))
+}
+
+fn digest(mut stream: impl Read) -> Result<Vec<u8>> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut stream, &mut hash)?;
+    Ok(hash.finalize().to_vec())
+}
+
+fn copy(base: &Path, target: &Path, files: &Inventory) -> Result<()> {
+    for (rel, size) in files {
+        let from = base.join(rel);
+        let to = target.join(rel);
+        paths::plain(&from)?;
+        paths::check_components(to.parent().unwrap())?;
+        if let Some(size) = size {
+            let mut input = fs::File::open(&from)?;
+            let mut output = fs::File::create_new(&to)?;
+            if std::io::copy(&mut input, &mut output)? != *size {
+                return fail("File size changed / 文件大小已变化");
+            }
+            output.sync_all()?;
+        } else {
+            fs::create_dir(to)?;
+        }
+    }
+    for (rel, size) in files.iter().rev() {
+        let to = target.join(rel);
+        if size.is_none() {
+            paths::sync_dir(&to)?;
+            continue;
+        }
+        let from = base.join(rel);
+        let hash = digest(fs::File::open(&to)?)?;
+        if digest(fs::File::open(&from)?)? != hash {
+            return fail(format!(
+                "File verification failed / 文件校验失败 {}",
+                rel.display()
+            ));
+        }
+        // Verify even unreferenced objects, including both encodings if present.
+        if rel.starts_with("cas") {
+            let name = rel.file_name().unwrap().to_string_lossy();
+            let id = name.strip_suffix(".zst").unwrap_or(&name);
+            if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let content = if name.ends_with(".zst") {
+                    digest(zstd::Decoder::new(fs::File::open(&to)?)?)?
+                } else {
+                    hash
+                };
+                if hex::encode(content) != id {
+                    return fail(format!("CAS hash mismatch / 内容哈希不匹配 {id}"));
+                }
+            }
+        }
+    }
+    if inventory(base)? != *files || inventory(target)? != *files {
+        return fail("File list changed / 文件清单已变化");
+    }
+    Ok(())
+}
+
+fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT content_hash FROM snapshots
+         UNION SELECT content_hash FROM cas_refs WHERE ref_count > 0",
+    )?;
+    for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        let hash = row?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return fail(format!("Invalid hash / 哈希格式错误 {hash}"));
+        }
+        let shard = dir.join("cas").join(&hash[..2]).join(&hash[2..4]);
+        let mut found = false;
+        for path in [shard.join(&hash), shard.join(format!("{hash}.zst"))] {
+            if path.try_exists()? {
+                if !paths::plain(&path)?.is_file() {
+                    return fail(CHANGED);
+                }
+                found = true;
+            }
+        }
+        if !found {
+            return fail(format!("Missing snapshot / 缺少历史内容 {hash}"));
+        }
+    }
+    Ok(())
+}
+
+// The SQLite backup API preserves b-tree layout, even for WITHOUT ROWID
+// tables. Compare typed rows in physical table order, including future tables.
+fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if integrity != "ok" || conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return fail(format!(
+            "SQLite integrity / 数据库完整性检查失败 {integrity}"
+        ));
+    }
+    let mut hash = Sha256::new();
+    let mut tables = vec!["sqlite_schema".to_string()];
+    for name in conn
+        .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")?
+        .query_map([], |r| r.get(0))?
+    {
+        tables.push(name?);
+    }
+    for name in tables {
+        hash.update([0xfd]);
+        let mut stmt = conn.prepare(&format!(
+            "SELECT * FROM \"{}\" NOT INDEXED",
+            name.replace('"', "\"\"")
+        ))?;
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            hash.update([0xfe]);
+            for i in 0..columns {
+                let value = row.get_ref(i)?;
+                match value {
+                    ValueRef::Null => hash.update([0]),
+                    ValueRef::Integer(n) => {
+                        hash.update([1]);
+                        hash.update(n.to_le_bytes());
+                    }
+                    ValueRef::Real(n) => {
+                        hash.update([2]);
+                        hash.update(n.to_le_bytes());
+                    }
+                    ValueRef::Text(s) | ValueRef::Blob(s) => {
+                        hash.update([if matches!(value, ValueRef::Text(_)) {
+                            3
+                        } else {
+                            4
+                        }]);
+                        hash.update((s.len() as u64).to_le_bytes());
+                        hash.update(s);
+                    }
+                }
+            }
+        }
+    }
+    Ok(hash.finalize().to_vec())
+}
+
+pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
+    let base = &source.path;
+    let target = &plan.target;
+    if plan.default {
+        fs::create_dir(target)?;
+    }
+    if fs::read_dir(target)?.next().is_some() {
+        return fail(NONEMPTY);
+    }
+    // Never use SQLite CREATE for a destination or copy live WAL/SHM files.
+    // The caller holds BEGIN IMMEDIATE on a separate connection until publish.
+    let reader = existing(base)?;
+    let files = inventory(base)?;
+    fs::File::create_new(target.join("db.sqlite"))?;
+    let mut writer = existing(target)?;
+    {
+        let backup = Backup::new(&reader, &mut writer)?;
+        if !matches!(backup.step(-1)?, StepResult::Done) {
+            return fail("SQLite busy / 数据库正忙");
+        }
+    }
+    drop(writer);
+    copy(base, target, &files)?;
+    let dest = existing(target)?;
+    if database_hash(&reader)? != database_hash(&dest)? {
+        return fail("SQLite copies differ / 数据库副本不一致");
+    }
+    check_references(&dest, target)?;
+    dest.execute_batch("PRAGMA synchronous=FULL;")?;
+    tag(&dest, target, &plan.id)?;
+    let busy: i64 = dest.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        return fail("Destination database is busy / 目标数据库正忙");
+    }
+    drop(dest);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(target.join("db.sqlite"))?
+        .sync_all()?;
+    paths::sync_dir(target)?;
+    paths::sync_dir(target.parent().unwrap())?;
+    source.check()?;
+    paths::check_components(target)?;
+    if target.join(LOG).try_exists()? || inventory(target)? != files {
+        return fail(CHANGED);
+    }
+    if !plan.default && paths::identity(target)? != plan.directory_id {
+        return fail(CHANGED);
+    }
+    plan.library().open()
+}

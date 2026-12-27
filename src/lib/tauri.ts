@@ -18,6 +18,17 @@ import type {
 } from './types';
 
 
+export interface StorageNotice { source: string; target: string; error: string | null }
+export interface StoragePlan {
+  source: string; sourceId: string; target: string; id: string; directoryId: string;
+  default: boolean; bytes: number; free: number;
+}
+export const storageReady = () => invoke<StorageNotice | null>('storage_ready');
+export const storageQuit = () => invoke<void>('storage_quit');
+export const storageLocation = () => invoke<{ path: string; default: boolean }>('storage_location');
+export const previewStorage = (chosen: string | null) => invoke<StoragePlan>('preview_storage', { chosen });
+export const migrateStorage = (plan: StoragePlan) => invoke<void>('migrate_storage', { plan });
+
 export function formatPath(path: string): string {
   if (path.startsWith('\\\\?\\UNC\\')) return '\\\\' + path.slice(8);
   if (path.startsWith('\\\\?\\')) return path.slice(4);

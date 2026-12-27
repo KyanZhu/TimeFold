@@ -4,11 +4,33 @@ use crate::error::AppError;
 
 pub struct CasStore {
     base: PathBuf,
+    library: Option<crate::storage::Library>,
 }
 
 impl CasStore {
     pub fn new(base: PathBuf) -> Self {
-        Self { base }
+        Self { base, library: None }
+    }
+
+    pub(crate) fn managed(library: crate::storage::Library) -> Self {
+        Self { base: library.path.join("cas"), library: Some(library) }
+    }
+
+    pub(crate) fn check_library(&self) -> Result<(), AppError> {
+        if let Some(library) = &self.library { library.check()?; }
+        Ok(())
+    }
+
+    fn check(&self, hash: &str) -> Result<(), AppError> {
+        self.check_library()?;
+        if self.library.is_some() {
+            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(AppError::Other("invalid snapshot hash".into()));
+            }
+            crate::storage::paths::check_components(&self.blob_path(hash))?;
+            crate::storage::paths::check_components(&self.blob_path_compressed(hash))?;
+        }
+        Ok(())
     }
 
 
@@ -20,6 +42,7 @@ impl CasStore {
     pub fn put_with_compression(&self, data: &[u8], compress: bool) -> Result<String, AppError> {
         let hash = hex::encode(Sha256::digest(data));
 
+        self.check(&hash)?;
         let (bytes_to_write, path) = if compress {
             let compressed = zstd::encode_all(data, 3).map_err(|e| AppError::Other(e.to_string()))?;
             (compressed, self.blob_path_compressed(&hash))
@@ -35,14 +58,26 @@ impl CasStore {
             return Ok(hash);
         }
         let parent = path.parent().expect("has parent");
-        std::fs::create_dir_all(parent)?;
-        let tmp = parent.join(format!(".tmp.{}", &hash[..16]));
-        std::fs::write(&tmp, &bytes_to_write)?;
+        if self.library.is_some() {
+            for shard in [parent.parent().expect("first shard"), parent] {
+                if !shard.try_exists()? { std::fs::create_dir(shard)?; }
+            }
+        } else {
+            std::fs::create_dir_all(parent)?;
+        }
+        let suffix = if self.library.is_some() { uuid::Uuid::new_v4().to_string() } else { hash[..16].to_string() };
+        let tmp = parent.join(format!(".tmp.{suffix}"));
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create_new(&tmp)?;
+            file.write_all(&bytes_to_write)?;
+        }
         std::fs::rename(&tmp, &path)?;
         Ok(hash)
     }
 
     pub fn get(&self, hash: &str) -> Result<Vec<u8>, AppError> {
+        self.check(hash)?;
         let compressed_path = self.blob_path_compressed(hash);
         if compressed_path.exists() {
             let data = std::fs::read(&compressed_path)?;
@@ -67,6 +102,7 @@ impl CasStore {
     }
 
     pub fn remove(&self, hash: &str) -> Result<(), AppError> {
+        self.check(hash)?;
         let path = self.blob_path(hash);
         if path.exists() {
             std::fs::remove_file(&path)?;
@@ -91,7 +127,9 @@ impl CasStore {
         fn walk_dir(dir: &std::path::Path) -> u64 {
             let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
             entries.filter_map(|e| e.ok()).map(|e| {
+                if e.file_name() == ".library-id" { return 0; }
                 let p = e.path();
+                if p.symlink_metadata().map(|m| crate::storage::paths::link(&m)).unwrap_or(true) { return 0; }
                 if p.is_dir() { walk_dir(&p) } else { p.metadata().map(|m| m.len()).unwrap_or(0) }
             }).sum()
         }

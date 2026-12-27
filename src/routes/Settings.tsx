@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DevPanel } from '@/components/DevPanel';
+import { StorageLocation } from '@/components/settings/StorageLocation';
 import { Group, Row } from '@/components/settings/Group';
 import { CopyPath } from '@/components/ui/CopyPath';
 import { FolderIcon } from '@/components/FolderIcon';
@@ -346,6 +347,7 @@ function GlobalSettingsPage() {
           <AppearanceSection />
         ) : section === 'storage' ? (
           <>
+            <StorageLocation dirty={dirty} />
             {dedupStats && (
               <div data-group className="grid grid-cols-3 gap-3">
                 {[

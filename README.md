@@ -429,7 +429,11 @@ ZFileTimeMachine/
 
 ## Where Your Data Lives
 
-ZFileTimeMachine stores everything locally on your machine:
+Go to **Settings → Storage** to see the active backup folder. Select an empty local folder on this or another drive, review the paths and space estimate, then choose **Confirm and quit**. Reopen the app to copy and verify history before monitoring starts. Keep both drives connected and avoid editing watched files during the move.
+
+**Move back to default** copies the current history to a fresh subfolder under the default location. Each previous library stays on disk. Keep the default directory and its adjacent activation records even when using another drive. See [migration and recovery](docs/storage-migration.md) before moving, restoring or removing any files manually.
+
+The initial locations are listed below.
 
 | Platform | Location |
 |---|---|
@@ -437,7 +441,7 @@ ZFileTimeMachine stores everything locally on your machine:
 | **macOS** | `~/Library/Application Support/com.zfiletimemachine.ZFileTimeMachine/` |
 | **Windows** | `%LOCALAPPDATA%\zfiletimemachine\ZFileTimeMachine\data\` |
 
-Inside that folder:
+The active library contains these files.
 
 ```
 zfiletimemachine/
@@ -453,7 +457,7 @@ zfiletimemachine/
 ZFileTimeMachine never snapshots this folder, even when it sits inside a folder you watch.
 
 > [!WARNING]
-> Deleting this folder removes all your snapshot history permanently. Your original files in the watched folders are completely untouched — but every saved version will be gone.
+> Deleting the library can permanently destroy saved versions. If a drive is unavailable, restore the same drive and path before reopening the app. Older releases always write to the original location and can create divergent histories.
 
 ---
 

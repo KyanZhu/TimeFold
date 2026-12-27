@@ -14,6 +14,7 @@ pub mod events;
 mod language;
 pub mod rename;
 pub mod snapshot;
+mod storage;
 pub mod store;
 pub mod util;
 pub mod watcher;
@@ -46,6 +47,7 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
+        .manage(storage::Startup::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--hidden") {
                 return;
@@ -71,9 +73,6 @@ pub fn run() {
             Some(vec!["--hidden"]),
         ))
         .setup(|app| {
-            let data_dir = resolve_data_dir();
-            std::fs::create_dir_all(&data_dir)?;
-            watcher::ignore::protect_path(&data_dir);
             {
                 let paths = app.path();
                 for dir in [
@@ -94,73 +93,10 @@ pub fn run() {
                 }
             }
 
-            let cas_dir = data_dir.join("cas");
-            std::fs::create_dir_all(&cas_dir)?;
-
-            let db_path = data_dir.join("db.sqlite");
-            let conn = Connection::open(&db_path)?;
-            db::migrations::run(&conn)?;
-
-
-            let initial_close_to_tray = db::repo::get_setting(&conn, "global_settings")
-                .ok()
-                .flatten()
-                .and_then(|j| serde_json::from_str::<config::GlobalSettings>(&j).ok())
-                .map(|s| s.close_to_tray)
-                .unwrap_or(true);
-
-            let close_to_tray = Arc::new(Mutex::new(initial_close_to_tray));
-
-            let language = language::read(&conn).unwrap_or_default();
-            let db = Arc::new(Mutex::new(conn));
-            let cas = Arc::new(store::cas::CasStore::new(cas_dir));
-            let supervisor = watcher::supervisor::Supervisor::new();
-
-
-            {
-                let guard = db.lock().expect("db lock");
-                let _ = db::repo::purge_stale_deletions(&guard);
-            }
-
-
-            let folders = {
-                let guard = db.lock().expect("db lock");
-                let folders = db::repo::list_folders(&guard).unwrap_or_default();
-                for folder in &folders {
-                    watcher::supervisor::purge_protected_files(&guard, &cas, folder.id, &PathBuf::from(&folder.path));
-                }
-                folders
-            };
-            let mut sup = supervisor;
-            for folder in folders {
-                if folder.paused { continue; }
-                let folder_path = PathBuf::from(&folder.path);
-                if folder_path.exists() {
-                    sup.start_folder(
-                        folder.id,
-                        folder_path,
-                        folder.config.clone(),
-                        Arc::clone(&db),
-                        Arc::clone(&cas),
-                        app.handle().clone(),
-                    );
-                }
-            }
-
-            let activity_log_path = data_dir.join("activity.log");
-            app.manage(AppState {
-                db,
-                cas,
-                activity_log_path,
-                data_dir,
-                supervisor: Mutex::new(sup),
-                close_to_tray,
-            });
-
-
-            let show_i = MenuItem::with_id(app, "show", language::text(&language, "trayOpen"), true, None::<&str>)?;
+            let language = "en";
+            let show_i = MenuItem::with_id(app, "show", language::text(language, "trayOpen"), true, None::<&str>)?;
             let sep    = PredefinedMenuItem::separator(app)?;
-            let quit_i = MenuItem::with_id(app, "quit", language::text(&language, "trayQuit"), true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", language::text(language, "trayQuit"), true, None::<&str>)?;
             let menu   = Menu::with_items(app, &[&show_i, &sep, &quit_i])?;
 
             app.manage(language::TrayLabels { show: show_i, quit: quit_i });
@@ -223,7 +159,7 @@ pub fn run() {
                 }
             }
 
-            tracing::info!("ZFileTimeMachine started");
+            storage::launch(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -232,7 +168,7 @@ pub fn run() {
                     .app_handle()
                     .try_state::<AppState>()
                     .map(|s| s.close_to_tray.lock().map(|g| *g).unwrap_or(true))
-                    .unwrap_or(true);
+                    .unwrap_or(false);
                 if should_hide {
                     api.prevent_close();
                     let _ = window.hide();
@@ -240,6 +176,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            storage::storage_ready,
+            storage::storage_location,
+            storage::preview_storage,
+            storage::migrate_storage,
+            storage::storage_quit,
             commands::dev::run_qa_suite,
             commands::folders::get_platform,
             commands::folders::list_folders,
@@ -284,14 +225,4 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZFileTimeMachine");
-}
-
-fn resolve_data_dir() -> PathBuf {
-    if let Some(dirs) = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine") {
-        dirs.data_local_dir().to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(".zfiletimemachine")
-    }
 }

@@ -25,6 +25,15 @@ pub fn is_protected(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn check_watch(path: &Path) -> Result<(), String> {
+    let canonical = strip_verbatim(path.canonicalize().map_err(|e| e.to_string())?);
+    if is_protected(path) || is_protected(&canonical)
+        || !protected_prefixes_in(path).is_empty() || !protected_prefixes_in(&canonical).is_empty() {
+        return Err(format!("Storage and watched folders cannot overlap / 存储与监控目录不能重叠 {}", path.display()));
+    }
+    Ok(())
+}
+
 pub fn protected_prefixes_in(root: &Path) -> Vec<String> {
     let Ok(list) = PROTECTED.read() else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();

@@ -5,6 +5,10 @@ use crate::error::AppError;
 
 
 pub fn atomic_write(target: &Path, content: &[u8], expected_hash: &str) -> Result<(), AppError> {
+    if crate::watcher::ignore::is_protected(target) || target.ancestors().find_map(|p| p.canonicalize().ok())
+        .is_some_and(|p| crate::watcher::ignore::is_protected(&crate::watcher::ignore::strip_verbatim(p))) {
+        return Err(AppError::Other("Cannot restore into backup storage / 不能还原到备份库内".into()));
+    }
     let parent = target.parent().ok_or_else(|| {
         AppError::Other("target has no parent directory".into())
     })?;

@@ -37,7 +37,7 @@ fn dir_size(path: &Path, budget: &mut usize) -> Option<u64> {
             }
             *budget -= 1;
             let Ok(meta) = entry.metadata() else { continue };
-            if meta.file_type().is_symlink() {
+            if crate::storage::paths::link(&meta) {
                 continue;
             }
             if meta.is_dir() {
@@ -62,7 +62,7 @@ pub fn list_dir(root: &Path, rel: &str, globs: &[String]) -> Result<Vec<DirEntry
     for entry in read.flatten() {
         let path = entry.path();
         let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-        if meta.file_type().is_symlink() {
+        if crate::storage::paths::link(&meta) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
