@@ -59,7 +59,8 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
     if (!element || disabled) return;
     function wheel(event: WheelEvent) {
       if (event.ctrlKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-      if ((event.target as Element).closest('[data-mark-options]')) return;
+      const marks = (event.target as Element).closest('[data-history-marks]');
+      if (marks && marks.scrollHeight > marks.clientHeight) return;
       event.preventDefault();
       const next = cursor.current + Math.sign(event.deltaY);
       if (visible[next]) {
@@ -72,7 +73,7 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
   }, [disabled, visible, select]);
 
   return <aside ref={rail} data-folder-rail aria-label={tr('folderTimeline')}
-    className="w-[38%] min-w-[308px] max-w-[416px] shrink-0 border-l border-[hsl(var(--line))] flex flex-col bg-surface-sunken/50">
+    className="w-[38%] min-w-[322px] max-w-[416px] shrink-0 border-l border-[hsl(var(--line))] flex flex-col bg-surface-sunken/50">
     <div className="p-3 pb-2 space-y-2">
       <div className="flex items-center gap-2 text-sm">
         <CalendarDays size={16} className="text-caution shrink-0" />

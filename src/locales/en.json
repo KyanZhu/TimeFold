@@ -759,7 +759,6 @@
   "historyDay": "Jump to the latest record on a local date",
   "historyDateMark": "Date",
   "historySnapshotMark": "Snapshot",
-  "historyMarkGroup": "{0} · Choose from {1}",
   "historyPickDay": "Select date",
   "historyCollapsed": "All dates are collapsed. Select a date or snapshot to view its history.",
   "historyInitial": "First folder backup",

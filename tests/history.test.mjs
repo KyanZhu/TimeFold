@@ -22,16 +22,27 @@ test('local dates are anchors, tied timestamps and IDs never collapse', () => {
   assert.deepEqual([...rail.days].map(([day, node]) => [day, rail.visible.indexOf(node)]),
     [['2026-12-26', 0], ['2026-12-27', 301]]);
   assert.deepEqual(rail.visible, [...nodes].reverse());
-  assert.deepEqual(rail.marks.map(m => m.offset), [0, 0, 301, 301]);
+  assert.deepEqual(rail.marks.map(m => m.date ? m.node.day : m.node.key),
+    ['2026-12-26', 'folder-2', '2026-12-27', 'folder-1']);
   const closed = railModel(nodes, new Set(['2026-12-27']));
   assert.deepEqual(closed.visible, [nodes[301]]);
   assert.deepEqual(closed.rows[2], { day: '2026-12-27', count: 301 });
-  assert.equal(closed.marks.length, 4);
+  assert.deepEqual(closed.marks, rail.marks);
   assert.equal(railModel(nodes, new Set(rail.days.keys())).visible.length, 0);
   assert.equal(nodes[0].key, 'folder-1');
   assert.equal(nodes[1].key, 'file-299');
   assert.equal(nodes.at(-1).key, 'folder-2');
   assert.deepEqual(historyNodes({ files: [], points: [] }), []);
+});
+
+test('a dense day retains a separate heading and every ordered snapshot when collapsed', () => {
+  const points = Array.from({ length: 18 }, (_, i) => ({ id: i + 1, createdAt: new Date(2026, 11, 13).getTime() + i }));
+  const nodes = historyNodes({ files: [], points });
+  const rail = railModel(nodes, new Set(['2026-12-13']));
+  assert.equal(rail.visible.length, 0);
+  assert.equal(rail.marks[0].date, true);
+  assert.equal(rail.marks[0].node.record.id, 18);
+  assert.deepEqual(rail.marks.slice(1).map(m => m.node.record.id), points.map(p => p.id));
 });
 
 test('only explicit first scan members collapse and the raw projection remains intact', () => {

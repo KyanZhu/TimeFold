@@ -759,7 +759,6 @@
   "historyDay": "按本地日期跳到当天最新记录",
   "historyDateMark": "日期",
   "historySnapshotMark": "快照",
-  "historyMarkGroup": "{0} · 点击选择，共 {1} 项",
   "historyPickDay": "选择日期",
   "historyCollapsed": "所有日期均已折叠。选择日期或快照即可查看记录。",
   "historyInitial": "首次备份文件夹",

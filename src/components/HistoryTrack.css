@@ -1,5 +1,5 @@
 .history-track {
-  width: clamp(136px, 42%, 162px);
+  width: clamp(150px, 44%, 174px);
 }
 .history-track input {
   position: absolute;
@@ -34,52 +34,68 @@
 .history-track input:disabled::-webkit-slider-thumb {
   opacity: 0;
 }
-.history-track [data-mark] {
+.history-marks {
   position: absolute;
-  transform: translateY(-50%);
-  left: 22px;
-  right: 0;
-  height: 20px;
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  padding-inline: 3px;
-  border-radius: 5px;
-  text-align: left;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  inset: 0 0 0 22px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--foreground) / .2) transparent;
+  overflow-anchor: none;
 }
-.history-track .history-date {
+/* Only the contents move. The whole row remains a stationary click target. */
+.history-marks [data-mark] {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  width: 100%;
+  padding: 0 11px 0 4px;
+  text-align: left;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  outline-offset: -2px;
+}
+.history-mark-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  transform-origin: left center;
+}
+.history-marks .history-date {
   color: hsl(var(--caution));
   font-weight: 600;
 }
-.history-track .history-point {
+.history-marks .history-point {
   color: hsl(var(--primary));
 }
-.history-track .history-dot {
+.history-dot {
   flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: currentColor;
 }
-.history-track .history-date .history-dot {
+.history-date .history-dot {
   border: 2px solid;
   background: hsl(var(--card));
 }
-.history-track .history-count {
-  margin-left: auto;
-  padding-inline: 3px;
-  font-size: 10px;
-  line-height: 15px;
-  font-weight: 600;
-  border-radius: 6px;
-  background: hsl(var(--foreground) / .07);
-}
-.history-track [data-mark][data-active=true] {
-  background: hsl(var(--foreground) / .05);
+.history-marks [data-active=true] {
+  background: hsl(var(--foreground) / .055);
   font-weight: 650;
 }
-.history-track [data-mark]:is(:hover, :focus-visible, [aria-expanded=true]) {
-  background: hsl(var(--foreground) / .1);
+.history-marks button:is(:hover, :focus-visible) {
+  background: hsl(var(--foreground) / .09);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .history-marks [data-mark] { transition: background-color 140ms ease; }
+  .history-mark-label { transition: transform 165ms ease-out; }
+  .history-marks button:hover .history-mark-label { transform: scale(1.075); }
+  .history-marks button:has(+ button:hover) .history-mark-label { transform: translateY(-4px); }
+  .history-marks button:has(+ button + button:hover) .history-mark-label { transform: translateY(-2px); }
+  .history-marks button:hover + button .history-mark-label { transform: translateY(4px); }
+  .history-marks button:hover + button + button .history-mark-label { transform: translateY(2px); }
 }
