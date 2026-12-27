@@ -114,8 +114,23 @@ fn copy(base: &Path, target: &Path, files: &Inventory) -> Result<()> {
 }
 
 fn check_references(conn: &Connection, dir: &Path) -> Result<()> {
+    // A pin belongs to each distinct object in a point, independently of
+    // file history. Reject undercounts before activating the destination.
+    if conn
+        .prepare(
+            "WITH refs AS (SELECT content_hash FROM snapshots UNION ALL
+                           SELECT content_hash FROM point_objects)
+             SELECT 1 FROM refs LEFT JOIN cas_refs USING(content_hash)
+             GROUP BY refs.content_hash HAVING COUNT(*) > COALESCE(ref_count, 0)",
+        )?
+        .exists([])?
+    {
+        return fail("Missing CAS references / 备份内容引用不完整");
+    }
+    crate::snapshot::folder::verify_all(conn, &crate::store::cas::CasStore::new(dir.join("cas")))?;
     let mut stmt = conn.prepare(
         "SELECT content_hash FROM snapshots
+         UNION SELECT content_hash FROM point_objects
          UNION SELECT content_hash FROM cas_refs WHERE ref_count > 0",
     )?;
     for row in stmt.query_map([], |r| r.get::<_, String>(0))? {

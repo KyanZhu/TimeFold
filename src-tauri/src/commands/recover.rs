@@ -291,6 +291,12 @@ pub(crate) fn run_bulk_recover(
         };
 
 
+        if let Err(e) = util_fs::check_restore_path(&target) {
+            let reason = e.to_string();
+            failed.push(RecoverFailure { rel_path: file.rel_path.clone(), error: reason.clone() });
+            preview(None, Some(reason));
+            continue;
+        }
         if args.mode == RecoverMode::Restore {
             match protect_current(file, &target, &folder_config, db, cas, app, dry_run) {
                 Ok(Some(id)) => pre_rewind_ids.push(id),
@@ -386,6 +392,7 @@ pub(crate) fn run_bulk_recover(
 
 
 fn check_writable(dir: &Path, label: &str) -> Result<(), AppError> {
+    util_fs::check_restore_path(dir)?;
     let probe = dir.join(".zftm_probe");
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(file) => {

@@ -32,6 +32,13 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, args) => {
     calls.push({cmd,args});
     switch(cmd) {
+      case 'plugin:app|version': return '0.3.3';
+      case 'get_global_settings': return {log_level:'info',close_to_tray:true,start_on_boot:false};
+      case 'get_dedup_stats': return null;
+      case 'storage_location': return {path:'synthetic/current',default:false};
+      case 'preview_storage': return {source:'synthetic/current',target:args.chosen || 'synthetic/default',
+        bytes:3145728,free:524288000,default:!args.chosen,id:'next',sourceId:'current',directoryId:'folder'};
+      case 'storage_ready': return null;
       case 'sync_language': return 'system';
       case 'get_window_material': return 'none';
       case 'get_platform': return 'windows';
@@ -69,7 +76,7 @@ def serve(route):
     url = urlparse(route.request.url)
     if url.hostname != "fixture.invalid":
         return route.abort()
-    path = DIST / ("index.html" if url.path.startswith("/folder/") else url.path[1:])
+    path = DIST / ("index.html" if url.path.startswith(("/folder/", "/about", "/settings")) else url.path[1:])
     if path.is_file() and DIST in path.resolve().parents:
         return route.fulfill(path=path)
     return route.abort()
@@ -128,6 +135,9 @@ def run(page):
         expect(nodes.nth(i)).to_contain_text("Whole folder" if i < 3 else "Filtered folder")
         expect(nodes.nth(i).locator("svg")).to_have_count(2)
     expect(page.get_by_text("1 damaged", exact=False)).to_be_visible()
+    export = page.get_by_text("Preview export to empty folder", exact=True)
+    expect(export).to_be_visible()
+    export.click(trial=True, timeout=1000)
     if getenv("ZFTM_UI_EVIDENCE"):
         page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / "timeline-en.png")
     rail.hover()
@@ -138,6 +148,7 @@ def run(page):
     assert not page.evaluate("calls.some(c=>['restore_folder','capture_folder','preview_folder','bulk_recover'].includes(c.cmd))")
     page.evaluate("window.lang='zh-CN';window.dispatchEvent(new Event('languagechange'))")
     expect(nodes.nth(1)).to_contain_text("自动")
+    expect(page.locator('[aria-live="polite"] [role="status"]')).to_have_count(0)
     expect(nodes.nth(1)).to_contain_text("整目录")
     expect(nodes.nth(1)).to_have_attribute("aria-current", "true")
     expect(nodes.nth(0)).to_contain_text("手动")
@@ -199,10 +210,57 @@ def run(page):
     print("PASS manual note prompts, context menu, blank, cancellation, automatic event, editing, failure")
 
 
+def settings_and_about(browser):
+    for zh in [False, True]:
+        page = browser.new_page(viewport={"width": 1200, "height": 1050}, reduced_motion="reduce")
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.route("**/*", serve)
+        page.add_init_script(MOCK + ("window.lang='zh-CN';" if zh else ""))
+        lang = "zh" if zh else "en"
+        page.goto("https://fixture.invalid/about")
+        expect(page.get_by_text("试用版" if zh else "Test build", exact=True)).to_be_visible()
+        expect(page.locator("main")).to_contain_text("0.3.3")
+        expect(page.locator("main")).to_contain_text("GPL-3.0")
+        for text in (["本版维护者 · KyanZhu", "原作者 · TheHolyOneZ"] if zh else
+                     ["Fork maintainer · KyanZhu", "Original author · TheHolyOneZ"]):
+            expect(page.get_by_text(text, exact=True)).to_be_visible()
+        page.get_by_text("本版源代码" if zh else "Source code for this fork", exact=True).click()
+        assert page.evaluate("calls.find(c=>c.cmd==='open_path').args.path") == "https://github.com/KyanZhu/ZFileTimeMachine"
+        if getenv("ZFTM_UI_EVIDENCE"):
+            page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"about-{lang}.png")
+        page.goto("https://fixture.invalid/settings")
+        page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
+        expect(page.get_by_text("synthetic/current", exact=True)).to_be_visible()
+        pick = page.get_by_text("选择文件夹…" if zh else "Choose folder…", exact=True)
+        pick.click()
+        dialog = page.get_by_role("alertdialog")
+        expect(dialog).to_contain_text("synthetic/empty")
+        expect(dialog).to_contain_text("synthetic/current")
+        if getenv("ZFTM_UI_EVIDENCE"):
+            page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"storage-{lang}.png")
+        dialog.get_by_text("取消" if zh else "Cancel", exact=True).click()
+        expect(dialog).to_have_count(0)
+        assert not page.evaluate("calls.some(c=>c.cmd==='migrate_storage')")
+        if zh:
+            page.get_by_text("迁回默认位置", exact=True).click()
+            expect(dialog).to_contain_text("synthetic/default")
+        else:
+            pick.click()
+        dialog.get_by_text("确认并退出" if zh else "Confirm and quit", exact=True).click()
+        moves = page.evaluate("calls.filter(c=>c.cmd==='migrate_storage').map(c=>c.args.plan.target)")
+        assert moves == ["synthetic/default" if zh else "synthetic/empty"], moves
+        assert not errors, errors
+        print("PASS", lang, "fork credits, settings, preview, cancel, queue", moves)
+        page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
             run(browser.new_page(viewport={"width": 1000, "height": 690}, reduced_motion="reduce"))
+            settings_and_about(browser)
         finally:
             browser.close()

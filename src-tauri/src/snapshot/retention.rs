@@ -11,31 +11,23 @@ pub fn enforce(
     file_id: i64,
     rule: &RetentionRule,
 ) -> Result<(), AppError> {
-    let hashes_to_drop = match rule {
-        RetentionRule::KeepLast { count } => {
-            repo::delete_oldest_snapshots_over_limit(conn, file_id, *count)?
-        }
-        RetentionRule::TimeBased { days } => {
-            let cutoff = now_unix() - (*days as i64) * 86_400_000;
-            repo::delete_snapshots_older_than(conn, file_id, cutoff)?
-        }
-        RetentionRule::Hybrid { count, days } => {
-            let cutoff = now_unix() - (*days as i64) * 86_400_000;
-            let mut by_time = repo::delete_snapshots_older_than(conn, file_id, cutoff)?;
-            let by_count = repo::delete_oldest_snapshots_over_limit(conn, file_id, *count)?;
-            by_time.extend(by_count);
-            by_time
-        }
-    };
-
-    repo::decrement_cas_refs_batch(conn, &hashes_to_drop)?;
-
+    if let RetentionRule::TimeBased { days } | RetentionRule::Hybrid { days, .. } = rule {
+        repo::delete_snapshots_older_than(conn, file_id, now_unix() - i64::from(*days) * 86_400_000)?;
+    }
+    if let RetentionRule::KeepLast { count } | RetentionRule::Hybrid { count, .. } = rule {
+        repo::delete_oldest_snapshots_over_limit(conn, file_id, *count)?;
+    }
     Ok(())
 }
 
 
 pub fn gc(conn: &Connection, cas: &CasStore) -> Result<usize, AppError> {
     let orphans = repo::list_orphaned_cas(conn)?;
+    // If a damaged point lost its pin, do not delete the only remaining
+    // copy of a file still named by the sealed manifest.
+    if !orphans.is_empty() {
+        crate::snapshot::folder::verify_all(conn, cas)?;
+    }
     let count = orphans.len();
     for hash in &orphans {
         cas.remove(hash)?;

@@ -264,6 +264,16 @@ fn export_skip_matches_preview_and_preserves_probe_name() {
 }
 
 #[test]
+fn legacy_restore_cannot_write_into_protected_storage() {
+    let c = Case::new();
+    crate::watcher::ignore::protect_path(c.path.parent().unwrap());
+    assert!(c.single(c.old.id, false).is_err());
+    assert_eq!(fs::read(&c.path).unwrap(), CURRENT);
+    assert!(!c.path.parent().unwrap().join(".zftm_probe").exists());
+    assert!(crate::util::fs::check_restore_path(&c.path).is_err());
+}
+
+#[test]
 fn restore_and_undo_with_new_or_existing_backup() {
     for bulk in [false, true] {
         let c = Case::new();

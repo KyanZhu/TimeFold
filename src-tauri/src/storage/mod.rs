@@ -106,7 +106,7 @@ impl Library {
             return fail(CHANGED);
         }
         // Never reconstruct missing history tables in a configured library.
-        conn.prepare("SELECT 1 FROM folders,files,snapshots,cas_refs LIMIT 0")?;
+        conn.prepare("SELECT 1 FROM folders,files,snapshots,cas_refs,folder_points,point_objects,folder_point_notes LIMIT 0")?;
         db::migrations::run(&conn)?;
         if conn.is_readonly(rusqlite::DatabaseName::Main)? {
             return fail("Read-only database / 数据库只读");

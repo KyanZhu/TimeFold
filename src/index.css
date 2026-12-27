@@ -367,3 +367,14 @@ html.light .color-swatch {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Keep notices clear of the timeline rail and the restore/export controls. */
+body:has([data-folder-rail]) [data-toast-stack] {
+  left: auto;
+  right: 1.5rem;
+  bottom: 7rem;
+  transform: none;
+  align-items: flex-end;
+  max-width: min(25rem, 42vw);
+  overflow-wrap: anywhere;
+}

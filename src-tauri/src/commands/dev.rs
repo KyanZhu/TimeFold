@@ -35,18 +35,6 @@ fn insert_test_folder(conn: &Connection, path: &PathBuf, config: &FolderConfig) 
 }
 
 fn cleanup_test_folder(conn: &Connection, cas: &Arc<CasStore>, folder_id: i64) {
-    let hashes: Vec<String> = {
-        let mut stmt = match conn.prepare(
-            "SELECT content_hash FROM snapshots WHERE file_id IN (SELECT id FROM files WHERE folder_id = ?)",
-        ) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        stmt.query_map(rusqlite::params![folder_id], |r| r.get(0))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
-    };
-
     let _ = conn.execute("DELETE FROM activity_log WHERE folder_id = ?", rusqlite::params![folder_id]);
     let _ = conn.execute(
         "DELETE FROM rename_events WHERE file_id IN (SELECT id FROM files WHERE folder_id = ?)",
@@ -60,7 +48,6 @@ fn cleanup_test_folder(conn: &Connection, cas: &Arc<CasStore>, folder_id: i64) {
     let _ = conn.execute("DELETE FROM folders WHERE id = ?", rusqlite::params![folder_id]);
 
     // Test objects may be shared with a retained folder point.
-    let _ = repo::decrement_cas_refs_batch(conn, &hashes);
     let _ = crate::snapshot::retention::gc(conn, cas);
 }
 

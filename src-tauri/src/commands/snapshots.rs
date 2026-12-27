@@ -134,10 +134,14 @@ pub fn run_integrity_check(state: State<AppState>) -> Result<repo::IntegrityResu
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     let mut result = repo::run_db_integrity_check(&conn).map_err(|e| e.to_string())?;
 
+    if let Err(error) = crate::snapshot::folder::verify_all(&conn, &state.cas) {
+        result.db_ok = false;
+        result.db_messages.push(error.to_string());
+    }
     let hashes: Vec<String> = {
         let mut stmt = conn.prepare("SELECT content_hash FROM snapshots UNION SELECT content_hash FROM point_objects").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-        rows.filter_map(|r| r.ok()).collect()
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
     };
     result.cas_checked = hashes.len() as u64;
     result.cas_missing = hashes.iter().filter(|h| state.cas.get_verified(h).is_err()).count() as u64;

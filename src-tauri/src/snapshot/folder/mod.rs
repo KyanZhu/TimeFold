@@ -202,6 +202,18 @@ fn read_point(
     ))
 }
 
+// Include paused and soft-deleted folders. Migration must preserve even
+// the points currently hidden by the timeline.
+pub(crate) fn verify_all(db: &Connection, cas: &CasStore) -> Result<(), AppError> {
+    let mut stmt = db.prepare("SELECT folder_id,id FROM folder_points")?;
+    let mut rows = stmt.query([])?;
+    let mut verified = HashMap::new();
+    while let Some(row) = rows.next()? {
+        read_point(db, cas, row.get(0)?, row.get(1)?, &mut verified)?;
+    }
+    Ok(())
+}
+
 pub fn timeline(db: &Connection, cas: &CasStore, folder_id: i64) -> Result<Timeline, AppError> {
     folder(db, folder_id)?;
     let mut stmt = db.prepare("SELECT id FROM folder_points WHERE folder_id=? ORDER BY id")?;
@@ -300,6 +312,7 @@ fn capture_checked(
     note: Option<&str>,
     before_recheck: impl FnOnce(),
 ) -> Result<Option<i64>, AppError> {
+    cas.check_library()?;
     let f = folder(db, folder_id)?;
     let auto = source != "manual";
     if auto && (f.paused || matches!(f.config.trigger, BackupTrigger::Manual)) {
@@ -351,6 +364,7 @@ fn capture_checked(
     before_recheck();
     tree.ensure(&scan(root, policy)?)?;
     let now = repo::now_unix();
+    cas.check_library()?;
     let tx = db.unchecked_transaction()?;
     prune(&tx, folder_id, &f.config.retention, now)?;
     let latest: Option<i64> = tx

@@ -3,6 +3,19 @@
 All notable changes to ZFileTimeMachine are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — 2026-12-27 (local test build)
+
+### Added
+
+- Browse verified folder snapshots, including moves, deletions and empty folders. Preview changes before export or confirmed in-place restore. Keep the originals in a separate recovery directory.
+- Add an optional note to manual file and folder captures. Automatic saves remain silent.
+- Move the active library from Settings → Storage. Reopen to copy and verify it before monitoring resumes. Returning to default copies the latest history into a new directory.
+- Show the fork maintainer and original author separately in About.
+
+### Upgrade
+
+Back up the complete closed 0.3.2 library before testing. Existing file versions and notes remain available. Folder snapshots begin with a new scan. Do not alternate binaries. See [storage recovery](docs/storage-migration.md).
+
 ## [0.3.2] — 2026-12-27
 
 ### Added

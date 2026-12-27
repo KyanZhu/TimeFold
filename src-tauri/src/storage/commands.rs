@@ -117,6 +117,14 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
         .unwrap_or(true);
     let cas = Arc::new(CasStore::managed(library.clone()));
     let folders = db::repo::list_folders(&conn)?;
+    // Check legacy watches too, before any purge or watcher can touch a
+    // protected library, including retained sources and activation records.
+    for folder in &folders {
+        let path = Path::new(&folder.path);
+        if path.exists() {
+            ignore::check_watch(path)?;
+        }
+    }
     db::repo::purge_stale_deletions(&conn)?;
     for folder in &folders {
         supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));

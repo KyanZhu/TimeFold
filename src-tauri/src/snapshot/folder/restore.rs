@@ -62,6 +62,7 @@ fn safe_target(db: &Connection, req: &Request, root: &Path) -> Result<PathBuf, A
 }
 
 fn plan(db: &Connection, cas: &CasStore, req: &Request) -> Result<Plan, AppError> {
+    cas.check_library()?;
     let f = folder(db, req.folder_id)?;
     let root = Path::new(&f.path);
     let dest = safe_target(db, req, root)?;

@@ -416,3 +416,117 @@ fn post_switch_snapshot_log_and_gc_only_touch_the_active_library() {
     assert!(!base.join("activity.log").exists());
     assert!(history(&existing(&base).unwrap(), &base).is_empty());
 }
+
+#[test]
+fn folder_only_objects_survive_migration_gc_and_return() {
+    use crate::snapshot::{folder as points, retention};
+    let temp = tempdir().unwrap();
+    let base = temp.path().join("default");
+    let target = folder(temp.path(), "destination");
+    let root = folder(temp.path(), "watched");
+    let (mut storage, db, _) = Storage::start(&base).unwrap();
+    let id = repo::insert_folder(&db, root.to_str().unwrap(), "test", &Default::default())
+        .unwrap()
+        .id;
+    let cas = CasStore::managed(storage.record.active.clone());
+    fs::write(root.join("a"), b"folder only").unwrap();
+    fs::write(root.join("b"), b"folder only").unwrap();
+    folder(&root, "empty");
+    let point_id = points::capture_manual(&db, &cas, id, Some("目录"))
+        .unwrap()
+        .unwrap();
+    let hash: String = db
+        .query_row("SELECT content_hash FROM point_objects", [], |r| r.get(0))
+        .unwrap();
+    let file = repo::upsert_file(&db, id, "a", false, Some(&hash), 1).unwrap();
+    repo::increment_cas_ref(&db, &hash, 11).unwrap();
+    let snapshot = repo::insert_snapshot(&db, file.id, &hash, 11, 0, "change").unwrap();
+    repo::delete_snapshot(&db, snapshot.id).unwrap();
+    assert!(history(&db, &base).is_empty());
+    let expected = serde_json::to_value(points::timeline(&db, &cas, id).unwrap()).unwrap();
+    assert_eq!(expected["points"][0]["note"], "目录");
+    let plan = storage.plan(&db, Some(target.clone())).unwrap();
+    storage.queue(&db, plan).unwrap();
+    drop(db);
+    for returning in [false, true] {
+        let (mut s, db, notice) = Storage::start(&base).unwrap();
+        assert_success(notice);
+        assert_eq!(s.record.active.default, returning);
+        let cas = CasStore::managed(s.record.active.clone());
+        assert_eq!(
+            db.query_row(
+                "SELECT ref_count FROM cas_refs WHERE content_hash=?",
+                [&hash],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(retention::gc(&db, &cas).unwrap(), 0);
+        assert_eq!(
+            serde_json::to_value(points::timeline(&db, &cas, id).unwrap()).unwrap(),
+            expected
+        );
+        let out = folder(temp.path(), if returning { "back" } else { "out" });
+        let req = points::Request {
+            folder_id: id,
+            point_id,
+            destination: Some(out.to_str().unwrap().into()),
+        };
+        let preview = points::preview(&db, &cas, &req).unwrap();
+        points::restore(&db, &cas, &req, &preview.token, false).unwrap();
+        for name in ["a", "b"] {
+            assert_eq!(fs::read(out.join(name)).unwrap(), b"folder only");
+        }
+        assert!(out.join("empty").is_dir());
+        if !returning {
+            let plan = s.plan(&db, None).unwrap();
+            s.queue(&db, plan).unwrap();
+        } else {
+            repo::hard_delete_folder(&db, id).unwrap();
+            assert_eq!(retention::gc(&db, &cas).unwrap(), 1);
+            assert!(!cas.exists(&hash));
+        }
+    }
+}
+
+#[test]
+fn damaged_folder_history_cannot_be_activated() {
+    for fault in [
+        "UPDATE folder_points SET manifest='{}'",
+        "DELETE FROM point_objects",
+        "UPDATE cas_refs SET ref_count=0",
+        "DROP TABLE folder_point_notes",
+    ] {
+        let temp = tempdir().unwrap();
+        let base = temp.path().join("default");
+        let target = folder(temp.path(), "target");
+        let root = folder(temp.path(), "watched");
+        let (mut s, db, _) = Storage::start(&base).unwrap();
+        let id = repo::insert_folder(&db, root.to_str().unwrap(), "test", &Default::default())
+            .unwrap()
+            .id;
+        let cas = CasStore::managed(s.record.active.clone());
+        fs::write(root.join("one"), b"pinned").unwrap();
+        crate::snapshot::folder::capture_manual(&db, &cas, id, Some("remember"))
+            .unwrap()
+            .unwrap();
+        let plan = s.plan(&db, Some(target.clone())).unwrap();
+        s.queue(&db, plan).unwrap();
+        db.execute_batch(fault).unwrap();
+        if fault == "DELETE FROM point_objects" {
+            assert!(crate::snapshot::retention::gc(&db, &cas).is_err());
+            assert!(cas.exists(&hex::encode(Sha256::digest(b"pinned"))));
+        }
+        drop(db);
+        if fault.starts_with("DROP") {
+            assert!(Storage::start(&base).is_err());
+        } else {
+            let (s, _, notice) = Storage::start(&base).unwrap();
+            assert!(notice.unwrap().error.is_some());
+            assert_eq!(s.record.active.path, base);
+        }
+        assert!(!target.join(MARKER).exists());
+        assert_eq!(fs::read(root.join("one")).unwrap(), b"pinned");
+    }
+}

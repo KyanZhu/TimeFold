@@ -50,6 +50,13 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL
 );
 
+-- File deletion can also cascade from a folder removal. Release each pin
+-- exactly once, in the same statement as the deletion.
+CREATE INDEX IF NOT EXISTS idx_snapshot_hash ON snapshots(content_hash);
+CREATE TRIGGER IF NOT EXISTS unpin_snapshot AFTER DELETE ON snapshots BEGIN
+    UPDATE cas_refs SET ref_count = MAX(0, ref_count - 1) WHERE content_hash = OLD.content_hash;
+END;
+
 -- Only committed scans create points. Never infer membership from files,
 -- rename_events or per-file snapshots, which have different lifetimes.
 CREATE TABLE IF NOT EXISTS folder_points (

@@ -689,20 +689,10 @@ pub fn decrement_cas_ref(conn: &Connection, hash: &str) -> Result<(), AppError> 
     Ok(())
 }
 
-pub fn decrement_cas_refs_batch(conn: &Connection, hashes: &[String]) -> Result<(), AppError> {
-    if hashes.is_empty() { return Ok(()); }
-    for hash in hashes {
-        conn.execute(
-            "UPDATE cas_refs SET ref_count = MAX(0, ref_count - 1) WHERE content_hash = ?1",
-            params![hash],
-        )?;
-    }
-    Ok(())
-}
-
 pub fn list_orphaned_cas(conn: &Connection) -> Result<Vec<String>, AppError> {
     let mut stmt = conn.prepare(
         "SELECT content_hash FROM cas_refs WHERE ref_count = 0
+         AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.content_hash = cas_refs.content_hash)
          AND NOT EXISTS (SELECT 1 FROM point_objects p WHERE p.content_hash = cas_refs.content_hash)"
     )?;
     let rows = stmt.query_map([], |r| r.get(0))?;
@@ -913,7 +903,6 @@ pub fn purge_files_under(conn: &Connection, folder_id: i64, path_prefix: &str) -
         let rows = stmt.query_map(params![folder_id, prefix], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    decrement_cas_refs_batch(&tx, &hashes)?;
     tx.execute(
         &format!("DELETE FROM snapshots WHERE file_id IN (SELECT id FROM files WHERE {under})"),
         params![folder_id, prefix],

@@ -1,4 +1,4 @@
-import { tr } from '@/lib/i18n';
+import { locale, tr, useLanguage } from '@/lib/i18n';
 import {
   createContext,
   useCallback,
@@ -105,6 +105,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
+  useLanguage();
+  // Messages and action labels are already translated when queued.
+  useLayoutEffect(() => {
+    const pending = timers.current;
+    setToasts([]);
+    return () => {
+      pending.forEach(clearTimeout);
+      pending.clear();
+    };
+  }, [locale]);
+
   const remove = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -132,6 +143,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
+        data-toast-stack
         className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 pointer-events-none w-[min(560px,calc(100vw-32px))]"
       >
         {toasts.map((t) => (

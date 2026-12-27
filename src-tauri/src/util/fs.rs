@@ -4,11 +4,19 @@ use sha2::{Digest, Sha256};
 use crate::error::AppError;
 
 
-pub fn atomic_write(target: &Path, content: &[u8], expected_hash: &str) -> Result<(), AppError> {
+pub(crate) fn check_restore_path(target: &Path) -> Result<(), AppError> {
+    if !target.is_absolute() || target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(AppError::Other("Invalid restore path".into()));
+    }
     if crate::watcher::ignore::is_protected(target) || target.ancestors().find_map(|p| p.canonicalize().ok())
         .is_some_and(|p| crate::watcher::ignore::is_protected(&crate::watcher::ignore::strip_verbatim(p))) {
         return Err(AppError::Other("Cannot restore into backup storage / 不能还原到备份库内".into()));
     }
+    Ok(())
+}
+
+pub fn atomic_write(target: &Path, content: &[u8], expected_hash: &str) -> Result<(), AppError> {
+    check_restore_path(target)?;
     let parent = target.parent().ok_or_else(|| {
         AppError::Other("target has no parent directory".into())
     })?;
@@ -22,7 +30,7 @@ pub fn atomic_write(target: &Path, content: &[u8], expected_hash: &str) -> Resul
 
 
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = std::fs::File::create_new(&tmp)?;
         f.write_all(content)?;
         f.sync_all()?;
     }
@@ -30,12 +38,6 @@ pub fn atomic_write(target: &Path, content: &[u8], expected_hash: &str) -> Resul
 
     match std::fs::rename(&tmp, target) {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            let _ = std::fs::remove_file(&tmp);
-            let mut f = std::fs::File::create(target)?;
-            f.write_all(content)?;
-            f.sync_all()?;
-        }
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             return Err(AppError::Io(e));

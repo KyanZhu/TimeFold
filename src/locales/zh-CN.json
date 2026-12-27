@@ -318,7 +318,7 @@
   "h": "{0} 小时",
   "d": "{0} 天",
   "version": "版本",
-  "beta": "测试版",
+  "beta": "试用版",
   "forkBadge": "Fork",
   "aboutDescription": "为文件提供撤销功能。选择一个文件夹后，其中的每个文件都会在更改时保存一个版本，随时可恢复到任意历史版本。所有数据都保存在本机。无需 Git 或云服务，也无需记得手动备份。",
   "forkAttribution": "本版本基于 TheHolyOneZ 的 ZFileTimeMachine 二次开发，由 KyanZhu 独立维护。",

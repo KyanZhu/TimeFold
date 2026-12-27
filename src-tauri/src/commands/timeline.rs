@@ -14,6 +14,7 @@ async fn run<T: Send + 'static>(
     let cas = state.cas.clone();
     tokio::task::spawn_blocking(move || {
         let conn = db.lock().map_err(|_| "db lock poisoned")?;
+        cas.check_library().map_err(String::from)?;
         operation(&conn, &cas).map_err(String::from)
     })
     .await

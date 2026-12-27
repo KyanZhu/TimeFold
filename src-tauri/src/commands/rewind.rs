@@ -174,6 +174,7 @@ pub async fn rewind_to<R: tauri::Runtime>(
 
     tokio::task::spawn_blocking(move || -> Result<RewindResult, String> {
 
+        util_fs::check_restore_path(&abs_path)?;
         let content = cas.get_verified(&snapshot_hash)?;
         let pre_rewind_snapshot_id = if auto_save_current {
             protect_current(&file, &abs_path, &config, &db, &cas, &app, false)
