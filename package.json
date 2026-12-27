@@ -1,16 +1,17 @@
 {
-  "name": "zfiletimemachine",
+  "name": "timefold",
   "version": "0.3.3",
-  "description": "Automatic, private version history for any folder on your computer.",
+  "description": "TimeFold saves local file versions and verified folder snapshots.",
   "author": "TheHolyOneZ",
+  "contributors": ["KyanZhu"],
   "license": "GPL-3.0-or-later",
-  "homepage": "https://zsync.eu/zftm/",
+  "homepage": "https://github.com/KyanZhu/TimeFold",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TheHolyOneZ/ZFileTimeMachine.git"
+    "url": "git+https://github.com/KyanZhu/TimeFold.git"
   },
   "bugs": {
-    "url": "https://github.com/TheHolyOneZ/ZFileTimeMachine/issues"
+    "url": "https://github.com/KyanZhu/TimeFold/issues"
   },
   "private": true,
   "type": "module",

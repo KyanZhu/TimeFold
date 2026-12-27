@@ -100,6 +100,7 @@ pub fn launch(app: AppHandle) {
 }
 
 fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
+    // This identity predates TimeFold. Changing it would hide existing libraries.
     let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
         .ok_or(CHANGED)?;
     let default = dirs.data_local_dir();

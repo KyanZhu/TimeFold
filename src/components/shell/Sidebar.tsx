@@ -105,7 +105,7 @@ export function Sidebar({ collapsed, onToggle, onOpenSearch }: Props) {
           <div data-tauri-drag-region data-launch className="flex items-center gap-2.5 min-w-0 flex-1">
             <img src={logoUrl} alt="" draggable={false} className="w-[26px] h-[26px] shrink-0 pointer-events-none drop-shadow-[0_1px_2px_hsl(var(--shadow)/0.35)]" />
             {!collapsed && (
-              <span data-tauri-drag-region className="text-sm font-semibold tracking-tight truncate">ZFileTimeMachine</span>
+              <span data-tauri-drag-region className="text-sm font-semibold tracking-tight truncate">TimeFold</span>
             )}
           </div>
         )}

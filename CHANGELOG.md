@@ -1,9 +1,13 @@
 # Changelog
 
-All notable changes to ZFileTimeMachine are documented here.
+TimeFold builds on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by TheHolyOneZ.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.3.3] — 2026-12-27 (local test build)
+
+### Changed
+
+- [TimeFold](https://github.com/KyanZhu/TimeFold) is the new name for this fork. Existing storage paths, app identifier, single-instance lock and login item key are unchanged.
 
 ### Added
 

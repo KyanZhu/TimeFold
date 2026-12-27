@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="src/assets/logo.png" alt="ZFileTimeMachine Logo" width="120" />
+<img src="src/assets/logo.png" alt="TimeFold Logo" width="120" />
 
-# ZFileTimeMachine
+# TimeFold
 
 **A local, private, automatic version history for any folder on your computer.**
 
@@ -14,17 +14,17 @@
 [![Rust](https://img.shields.io/badge/Backend-Rust-CE422B?logo=rust)](https://www.rust-lang.org)
 [![Version](https://img.shields.io/badge/version-0.3.3%20test-3b82f6)](CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-555)](#platform-support)
-[![Download](https://img.shields.io/badge/Download-zsync.eu%2Fzftm-3b82f6)](https://zsync.eu/zftm/)
+[![Source](https://img.shields.io/badge/Source-TimeFold-3b82f6)](https://github.com/KyanZhu/TimeFold)
 
-**[Download prebuilt binaries for Linux, Windows & macOS → zsync.eu/zftm/](https://zsync.eu/zftm/)**
+[TimeFold](https://github.com/KyanZhu/TimeFold) is maintained by KyanZhu. It is an independent fork of [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by TheHolyOneZ.
 
 </div>
 
 ---
 
-## What is ZFileTimeMachine?
+## What is TimeFold?
 
-ZFileTimeMachine watches folders you choose and **automatically saves a copy of every file every time it changes**. At any moment you can scroll back through a file's history, see exactly what changed between versions, and restore any version instantly — with a single click.
+TimeFold watches folders you choose and **automatically saves a copy of every file every time it changes**. At any moment you can scroll back through a file's history, see exactly what changed between versions, and restore any version instantly — with a single click.
 
 No cloud. No git. No command line. Just your files, safely versioned, on your own machine.
 
@@ -37,7 +37,7 @@ No cloud. No git. No command line. Just your files, safely versioned, on your ow
 
 Browse verified folder snapshots with the mouse wheel, add notes when saving manually, and preview an export or in-place restore. Existing per-file history remains separate. Settings → Storage can [move the library](docs/storage-migration.md) to an empty local folder. About identifies KyanZhu as the maintainer of this fork and TheHolyOneZ as the original author.
 
-Before testing, quit the app and back up the entire original data directory and watched files separately. Do **not** alternate versions. Older versions ignore storage moves and folder snapshots. Download links on this page refer to the original project.
+Before testing, quit the app and back up the entire original data directory and watched files separately. Do **not** alternate versions. Older versions ignore storage moves and folder snapshots.
 
 ### 0.3.2
 
@@ -94,7 +94,7 @@ See the full [changelog](CHANGELOG.md).
 
 Every developer, writer, or power user has had this moment: you made a change, saved the file, and then realized the old version was exactly what you needed. You hit Ctrl+Z — too late, the session is gone. You check git — you never committed it. You look in Recycle Bin — nothing there.
 
-**ZFileTimeMachine was built for exactly that moment.**
+**TimeFold was built for exactly that moment.**
 
 It was also built because existing solutions all require a compromise:
 
@@ -103,7 +103,7 @@ It was also built because existing solutions all require a compromise:
 - **System snapshots** (Time Machine, VSS) operate at a disk level — slow, large, inflexible
 - **Manual backups** only work if you actually remember to do them
 
-ZFileTimeMachine sits in a gap nothing else fills: **automatic, per-file, local, zero-friction version history** that just runs silently in the background.
+TimeFold sits in a gap nothing else fills: **automatic, per-file, local, zero-friction version history** that just runs silently in the background.
 
 ---
 
@@ -139,7 +139,7 @@ ZFileTimeMachine sits in a gap nothing else fills: **automatic, per-file, local,
 ## Core Strengths
 
 > [!TIP]
-> These are the things ZFileTimeMachine does exceptionally well — not features bolted on, but design decisions baked in from the beginning.
+> These are the things TimeFold does exceptionally well — not features bolted on, but design decisions baked in from the beginning.
 
 | Strength | What it means for you |
 |---|---|
@@ -157,7 +157,7 @@ ZFileTimeMachine sits in a gap nothing else fills: **automatic, per-file, local,
 
 ### Automatic Snapshots
 
-ZFileTimeMachine watches your folder continuously. When a file changes, it captures a snapshot. You choose how this works per folder, in its settings under **Versions**:
+TimeFold watches your folder continuously. When a file changes, it captures a snapshot. You choose how this works per folder, in its settings under **Versions**:
 
 - **Every save** *(default)*: a snapshot a moment after each save. Several saves in quick succession count as one, and you set how long that moment is.
 - **Every save and on a schedule**: the same, plus a check of the whole folder every few minutes that catches any change a save event missed.
@@ -262,7 +262,7 @@ Old snapshots are cleaned up automatically. The deduplication store is garbage-c
 
 ### Binary File Support
 
-ZFileTimeMachine tracks binary files (images, compiled outputs, archives) with smart limits:
+TimeFold tracks binary files (images, compiled outputs, archives) with smart limits:
 
 - Configurable **maximum size** per binary file (default: 50 MB)
 - Configurable **maximum copies** kept (default: 3 most recent)
@@ -293,7 +293,7 @@ The **Settings** screen shows you exactly what is happening with your storage:
 
 ### Ignore Rules
 
-Tell ZFileTimeMachine what to skip, using the same gitignore syntax you already know:
+Tell TimeFold what to skip, using the same gitignore syntax you already know:
 
 ```
 node_modules/
@@ -312,7 +312,7 @@ Rules are per-folder and editable at any time through the settings UI. The app s
 
 A rule ending in `/` skips that folder and everything inside it. Without another `/` it matches at any depth (`Cache/` skips every folder named `Cache`); with one it is relative to the watched folder (`SomeApp/cache/`).
 
-ZFileTimeMachine's own data folder is always skipped, so you can safely watch a folder that contains it, such as `~/Library/Application Support` on macOS or `%LOCALAPPDATA%` on Windows. No rule is needed. The app's data folder itself can't be added as a watched folder.
+Choose watched folders outside the app’s library, activation records and cache. Avoid parent folders that contain protected storage.
 
 ---
 
@@ -380,7 +380,7 @@ App-wide:
 ## Project Layout
 
 ```
-ZFileTimeMachine/
+TimeFold/
 ├── src/                          # React + TypeScript frontend
 │   ├── assets/logo.png
 │   ├── components/
@@ -429,7 +429,7 @@ ZFileTimeMachine/
 |---|---|---|
 | **Linux** | Supported | Primary development platform. File watching via inotify. |
 | **Windows** | Supported | Windows 10 and 11. On Windows 11 the window has rounded corners and the Mica material behind the sidebar. File watching via ReadDirectoryChangesW. |
-| **macOS** | Builds, not fully tested | Apple Silicon and Intel builds are produced. The sidebar uses the native translucent material. The app shows a notice on first launch; please [report issues](https://github.com/TheHolyOneZ/ZFileTimeMachine/issues). File watching via FSEvents. |
+| **macOS** | Builds, not fully tested | Apple Silicon and Intel builds are produced. The sidebar uses the native translucent material. The app shows a notice on first launch; please [report issues](https://github.com/KyanZhu/TimeFold/issues). File watching via FSEvents. |
 
 ---
 
@@ -439,7 +439,7 @@ Go to **Settings → Storage** to see the active backup folder. Select an empty 
 
 **Move back to default** copies the current history to a fresh subfolder under the default location. Each previous library stays on disk. Keep the default directory and its adjacent activation records even when using another drive. See [migration and recovery](docs/storage-migration.md) before moving, restoring or removing any files manually.
 
-The initial locations are listed below.
+TimeFold keeps the original ZFileTimeMachine data paths for compatibility.
 
 | Platform | Location |
 |---|---|
@@ -460,7 +460,7 @@ zfiletimemachine/
     └── ...
 ```
 
-ZFileTimeMachine never snapshots this folder, even when it sits inside a folder you watch.
+TimeFold never snapshots this folder, even when it sits inside a folder you watch.
 
 > [!WARNING]
 > Deleting the library can permanently destroy saved versions. If a drive is unavailable, restore the same drive and path before reopening the app. Older releases always write to the original location and can create divergent histories.
@@ -470,7 +470,7 @@ ZFileTimeMachine never snapshots this folder, even when it sits inside a folder 
 ## Building from Source
 
 > [!NOTE]
-> **Prebuilt releases for Linux, Windows, and macOS are available at [zsync.eu/zftm/](https://zsync.eu/zftm/) — no build steps needed.** The section below is for developers who want to build from source.
+> This test build is local. For the original project, see [ZFileTimeMachine](https://zsync.eu/zftm/).
 
 **Prerequisites:**
 - [Node.js 20+](https://nodejs.org) and [pnpm](https://pnpm.io)
@@ -585,10 +585,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 <div align="center">
 
-Made with care by **TheHolyOneZ**
+TimeFold is maintained by **KyanZhu**. Original project by **TheHolyOneZ**.
 
 *"An undo button for your filesystem."*
 
-**[Download → zsync.eu/zftm/](https://zsync.eu/zftm/)**
+**[TimeFold source](https://github.com/KyanZhu/TimeFold) · [Original project](https://zsync.eu/zftm/)**
 
 </div>

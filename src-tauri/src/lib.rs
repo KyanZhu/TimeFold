@@ -67,11 +67,11 @@ pub fn run() {
             });
         })
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-
-            Some(vec!["--hidden"]),
-        ))
+        // Keep the existing login item key across the display-name change.
+        .plugin(tauri_plugin_autostart::Builder::new()
+            .app_name("ZFileTimeMachine")
+            .arg("--hidden")
+            .build())
         .setup(|app| {
             {
                 let paths = app.path();
@@ -104,7 +104,7 @@ pub fn run() {
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .tooltip("ZFileTimeMachine")
+                .tooltip("TimeFold")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(win) = app.get_webview_window("main") {
@@ -224,5 +224,5 @@ pub fn run() {
             commands::notes::search_notes,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running ZFileTimeMachine");
+        .expect("error while running TimeFold");
 }

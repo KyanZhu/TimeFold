@@ -49,7 +49,7 @@ export function About() {
               <div className="absolute inset-0 rounded-[calc(26px*var(--rs))] bg-primary/30 blur-3xl" aria-hidden />
               <img src={logoUrl} alt="" draggable={false} className="relative w-24 h-24 drop-shadow-[0_14px_22px_hsl(var(--shadow)/0.45)]" />
             </div>
-            <h1 data-reveal className="text-3xl font-semibold tracking-tight mt-7">ZFileTimeMachine</h1>
+            <h1 data-reveal className="text-3xl font-semibold tracking-tight mt-7">TimeFold</h1>
             <p data-reveal className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
               {version && <span className="tabular-nums">{tr('version')} {version}</span>}
               <span className="h-5 px-1.5 rounded-[calc(5px*var(--rs))] grid place-items-center text-2xs font-medium bg-foreground/[0.07] text-muted-foreground">{tr('beta')}</span>
@@ -74,7 +74,7 @@ export function About() {
           <section data-reveal className="mt-6">
             <h2 className="text-sm font-semibold px-1 mb-2">{tr('forkMaintainer')}</h2>
             <div className="rounded-xl bg-card shadow-card overflow-hidden">
-              <LinkRow icon={<Github size={16} />} label={tr('forkSource')} url="https://github.com/KyanZhu/ZFileTimeMachine" />
+              <LinkRow icon={<Github size={16} />} label={tr('forkSource')} url="https://github.com/KyanZhu/TimeFold" />
             </div>
           </section>
 

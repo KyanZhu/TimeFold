@@ -221,13 +221,15 @@ def settings_and_about(browser):
         lang = "zh" if zh else "en"
         page.goto("https://fixture.invalid/about")
         expect(page.get_by_text("试用版" if zh else "Test build", exact=True)).to_be_visible()
+        expect(page).to_have_title("TimeFold")
+        expect(page.get_by_role("heading", name="TimeFold", exact=True)).to_be_visible()
         expect(page.locator("main")).to_contain_text("0.3.3")
         expect(page.locator("main")).to_contain_text("GPL-3.0")
         for text in (["本版维护者 · KyanZhu", "原作者 · TheHolyOneZ"] if zh else
                      ["Fork maintainer · KyanZhu", "Original author · TheHolyOneZ"]):
             expect(page.get_by_text(text, exact=True)).to_be_visible()
         page.get_by_text("本版源代码" if zh else "Source code for this fork", exact=True).click()
-        assert page.evaluate("calls.find(c=>c.cmd==='open_path').args.path") == "https://github.com/KyanZhu/ZFileTimeMachine"
+        assert page.evaluate("calls.find(c=>c.cmd==='open_path').args.path") == "https://github.com/KyanZhu/TimeFold"
         if getenv("ZFTM_UI_EVIDENCE"):
             page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"about-{lang}.png")
         page.goto("https://fixture.invalid/settings")

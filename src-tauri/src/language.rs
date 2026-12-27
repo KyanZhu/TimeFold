@@ -110,8 +110,8 @@ mod tests {
 
     #[test]
     fn tray_labels_and_fallback() {
-        assert_eq!(text("en", "trayOpen"), "Open ZFileTimeMachine");
-        assert_eq!(text("zh-CN", "trayQuit"), "退出 ZFileTimeMachine");
+        assert_eq!(text("en", "trayOpen"), "Open TimeFold");
+        assert_eq!(text("zh-CN", "trayQuit"), "退出 TimeFold");
         assert_eq!(text("unsupported", "trayQuit"), text("en", "trayQuit"));
         assert_eq!(text("en", "unknown"), "unknown");
     }

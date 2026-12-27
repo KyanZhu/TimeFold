@@ -20,6 +20,9 @@ test('local catalogs contain the same nonempty keys and numbered placeholders', 
 test('About distinguishes the fork maintainer from the original author in both languages', () => {
   for (const messages of [en, cn]) {
     assert.equal(messages.forkBadge, 'Fork');
+    for (const key of ['trayOpen', 'trayQuit', 'welcomeToZFileTimeMachine', 'forkAttribution']) {
+      assert.match(messages[key], /TimeFold/);
+    }
     assert.match(messages.forkMaintainer, /KyanZhu/);
     assert.match(messages.originalAuthor, /TheHolyOneZ/);
     assert.match(messages.forkAttribution, /TheHolyOneZ.*ZFileTimeMachine.*KyanZhu/);

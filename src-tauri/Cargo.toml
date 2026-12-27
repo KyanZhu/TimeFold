@@ -1,11 +1,11 @@
 [package]
 name = "zfiletimemachine"
 version = "0.3.3"
-description = "Automatic, private version history for any folder on your computer."
-authors = ["TheHolyOneZ"]
+description = "TimeFold saves local file versions and verified folder snapshots."
+authors = ["TheHolyOneZ", "KyanZhu"]
 license = "GPL-3.0-or-later"
-homepage = "https://zsync.eu/zftm/"
-repository = "https://github.com/TheHolyOneZ/ZFileTimeMachine"
+homepage = "https://github.com/KyanZhu/TimeFold"
+repository = "https://github.com/KyanZhu/TimeFold"
 readme = "../README.md"
 edition = "2021"
 rust-version = "1.77"
