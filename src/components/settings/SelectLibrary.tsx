@@ -9,6 +9,7 @@ interface Props {
   disabled?: boolean;
   recovery?: boolean;
   conflict?: boolean;
+  legacy?: string;
   initialError?: string;
   onBusy?: (value: boolean) => void;
 }
@@ -36,7 +37,7 @@ export function selectionProblem(error: string, conflict = false) {
   };
 }
 
-export function SelectLibrary({ disabled, recovery, conflict, initialError, onBusy }: Props) {
+export function SelectLibrary({ disabled, recovery, conflict, legacy, initialError, onBusy }: Props) {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<LibrarySelection>();
   const [error, setError] = useState(initialError ?? '');
@@ -105,9 +106,15 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
 
   return (
     <div className="space-y-2">
-      <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
-        <Database size={14} />{tr('selectLibrary')}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
+          <Database size={14} />{tr('selectLibrary')}
+        </Button>
+        {legacy && <Button size="sm" onClick={() => void preview(legacy)} disabled={disabled || busy}>
+          {tr('previewLegacy')}
+        </Button>}
+      </div>
+      {legacy && <p className="text-xs text-muted-foreground select-text break-all font-mono">{legacy}</p>}
       {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
       {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', message)}</p>}

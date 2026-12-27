@@ -85,6 +85,12 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     const counters = 'TFW1 w=8272 s=32768 p=4096 i=2 f=0 c=0 b=0';
     const diagnostic = render({ failure: 'storageConflict:' + code + '|' + counters });
     assert.ok(diagnostic.includes(code + ' ' + counters));
+    const automatic = render({ failure: code + '|' + counters });
+    assert.ok(automatic.includes(code + ' ' + counters));
+    assert.match(automatic, language === 'zh-CN' ? /最后提交记录不一致/ : /disagree on the last commit/);
+    const invalid = render({ failure: 'storageRecordsInvalid' });
+    assert.match(invalid, language === 'zh-CN' ? /存储设置（只读）/ : /Storage settings \(read-only\)/);
+    assert.doesNotMatch(invalid, /storageRecordsInvalid|Select existing database|选择已有数据库/);
     const unsafe = render({ failure: 'storageConflict:' + code + '|' + counters + ' private-name' });
     assert.doesNotMatch(unsafe, /private-name|TFW1/);
     const selected = render({ notice: { ...plan, selection: true, error: null } });

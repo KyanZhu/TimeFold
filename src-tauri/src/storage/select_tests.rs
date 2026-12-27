@@ -139,7 +139,7 @@ fn offline_drive_can_reconnect_relocated_library_without_recreating_source() {
     let moved = local.join("moved");
     fs::rename(&custom, &moved).unwrap();
     assert!(Storage::discover(&old, &local).is_err());
-    let (control, preferred) = Storage::locations(&old, &local).unwrap();
+    let (control, preferred) = Storage::locations(&local).unwrap();
     let mut s = Storage::recovery(&control, &preferred).unwrap();
     let plan = s.preview_selection(&moved, None).unwrap();
     s.queue_selection(plan, None).unwrap();

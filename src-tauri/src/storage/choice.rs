@@ -22,6 +22,41 @@ pub(super) struct Origins {
 }
 
 impl Storage {
+    // Settings can explicitly reconnect the other installation, including
+    // its own control records. Bind the preview to both generations and use
+    // the existing independent journal instead of editing either original.
+    pub(super) fn manual_choice(
+        &self,
+        chosen: &Path,
+        source: Option<&Connection>,
+    ) -> Result<Option<Self>> {
+        let Some(legacy) = &self.legacy else {
+            return Ok(None);
+        };
+        if chosen.components().count() != legacy.components().count()
+            || !paths::overlaps(chosen, legacy)
+        {
+            return Ok(None);
+        }
+        if self.record.phase != Phase::Ready
+            || paths::directory(chosen)? != paths::directory(legacy)?
+        {
+            return fail(CHANGED);
+        }
+        self.receipts_match(false)?;
+        if let Some(db) = source {
+            self.record.active.check_source()?;
+            paths::check_watches(db, chosen, paths::LibraryUse::NewDestination)?;
+        } else if self.record.active.path.join("db.sqlite").try_exists()? {
+            return fail(CHANGED);
+        }
+        let pending = Self::choice_preview(legacy, &self.preferred)?;
+        if !pending.resolving() || pending.original_generation(&self.default) != Some(self.seq) {
+            return fail(CHANGED);
+        }
+        Ok(Some(pending))
+    }
+
     pub(super) fn resolving(&self) -> bool {
         self.origins.is_some() && self.history.is_empty()
     }
@@ -134,6 +169,7 @@ impl Storage {
         Ok(Self {
             default,
             preferred: preferred.into(),
+            legacy: None,
             seq,
             origins: Some(Box::new(origins)),
             history: vec![],

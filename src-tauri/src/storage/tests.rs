@@ -62,16 +62,25 @@ fn legacy_live_wal_history_restore_and_return_to_fresh_default() {
     fs::write(folder(&base, "manifests").join("future.bin"), b"manifest").unwrap();
     fs::write(base.join("activity.log"), b"event").unwrap();
     let before = history(&old, &base);
+    drop(old);
     let (mut storage, conn, notice) = Storage::start(&base).unwrap();
     assert!(notice.is_none());
     let plan = storage.plan(&conn, Some(target.clone())).unwrap();
     assert!(plan.bytes > 0 && plan.free > plan.bytes);
     storage.queue(&conn, plan.clone()).unwrap();
-    drop(conn);
-    // Keep an extra connection open so this last commit remains in WAL.
+    // Exercise live backup with a second connection after startup. A new
+    // startup must refuse a database that another writer is still using.
+    let old = existing(&base).unwrap();
     repo::set_setting(&old, "language", "zh-CN").unwrap();
     assert!(base.join("db.sqlite-wal").metadata().unwrap().len() > 32);
-    let (active, conn, notice) = Storage::start(&base).unwrap();
+    #[cfg(windows)]
+    assert_eq!(
+        Storage::start(&base).err().unwrap().to_string(),
+        "storageLocked"
+    );
+    let (conn, notice) = storage.resume(conn).unwrap();
+    storage.check_receipts().unwrap();
+    let active = storage;
     assert_success(notice);
     assert_eq!(active.record.active.path, target);
     assert_eq!(history(&conn, &target), before);

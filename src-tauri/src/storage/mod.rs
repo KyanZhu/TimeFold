@@ -265,6 +265,8 @@ struct Record {
 pub struct Storage {
     default: PathBuf,
     preferred: PathBuf,
+    // Path hint only. Consult its journal only on explicit selection.
+    legacy: Option<PathBuf>,
     seq: usize,
     history: Vec<Library>,
     origins: Option<Box<Origins>>,
@@ -281,6 +283,15 @@ fn receipts(default: &Path) -> PathBuf {
 }
 
 impl Storage {
+    // Run before SQLite can recover or remove a sidecar, before migrations,
+    // activation receipt repair, registration of AppState or any watches.
+    #[cfg(windows)]
+    fn check_before_open(root: &Path, storage: Option<&Self>) -> Result<()> {
+        paths::check_components(root)?;
+        Self::check_startup_journals(root, storage)
+            .map_err(|error| AppError::Other(select::conflict_error(error)))
+    }
+
     fn check_receipts(&self) -> Result<()> {
         self.receipts_match(true)
     }
@@ -427,6 +438,7 @@ impl Storage {
         Ok(record.map(|record| Self {
             default: default.into(),
             preferred: default.into(),
+            legacy: None,
             seq: entries.len(),
             history,
             origins,
@@ -498,6 +510,8 @@ impl Storage {
             }
         }
         if !fresh {
+            #[cfg(windows)]
+            Self::check_before_open(&default, None)?;
             let conn = existing(&default)?;
             conn.prepare("SELECT 1 FROM folders,files,snapshots,cas_refs,app_settings LIMIT 0")?;
             if !paths::plain(&cas)?.is_dir() || db::repo::get_setting(&conn, KEY)?.is_some() {
@@ -513,6 +527,7 @@ impl Storage {
         paths::sync_dir(&default)?;
         let mut storage = Self {
             preferred: default.clone(),
+            legacy: None,
             default,
             seq: 0,
             history: vec![],
@@ -691,12 +706,22 @@ impl Storage {
             if pin.try_exists()? {
                 return fail(CHANGED);
             }
+            #[cfg(windows)]
+            Self::check_before_open(&storage.default, None)?;
             storage.finish_setup(fresh)?;
         }
         Self::open_recorded(storage)
     }
 
     fn open_recorded(mut storage: Self) -> Result<(Self, Connection, Option<Notice>)> {
+        // Recovery selections intentionally do not open the offline source.
+        // Their destination still goes through activate() and revalidation.
+        #[cfg(windows)]
+        if !matches!(&storage.record.phase, Phase::Selecting(plan) if plan.recovery) {
+            let active = &storage.record.active;
+            active.check_source()?;
+            Self::check_before_open(&active.path, Some(&storage))?;
+        }
         storage.check_receipts()?;
         if let Phase::Selecting(plan) = storage.record.phase.clone() {
             return storage.resume_selection(plan);

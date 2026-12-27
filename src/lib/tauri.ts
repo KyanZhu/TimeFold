@@ -34,6 +34,7 @@ export interface StoragePlan {
 }
 export const storageReady = () => invoke<StorageNotice | null>('storage_ready');
 export const storageQuit = () => invoke<void>('storage_quit');
+export const storagePaths = () => invoke<{ preferred: string; legacy: string | null }>('storage_paths');
 export const storageLocation = () => invoke<{ path: string; default: boolean }>('storage_location');
 export const previewStorage = (chosen: string | null) => invoke<StoragePlan>('preview_storage', { chosen });
 export const migrateStorage = (plan: StoragePlan) => invoke<void>('migrate_storage', { plan });

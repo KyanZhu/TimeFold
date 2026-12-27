@@ -1,5 +1,5 @@
-//! An explicit, verified resolution outranks the two original journals.
-//! The default *destination* can change independently of that control directory.
+//! Only TimeFold controls startup. The old installation is a possible
+//! explicit selection, never an input to automatic discovery.
 use super::*;
 
 const CONFLICT: &str = "Conflicting backup locations. Keep both copies and check the storage records / 备份位置冲突，请保留两份数据并核对存储记录";
@@ -15,27 +15,34 @@ impl Storage {
         legacy: &Path,
         local: &Path,
     ) -> Result<(Self, Connection, Option<Notice>)> {
-        let (control, preferred) = Self::locations(legacy, local)?;
+        let (control, preferred) = Self::locations(local)?;
         if control == choice_dir(&preferred) {
             return Self::start_choice(legacy, &preferred);
         }
-        Self::start_at(&control, &preferred).map_err(|e| {
+        let (mut storage, db, notice) = Self::start_at(&control, &preferred).map_err(|e| {
+            if matches!(&e, AppError::Other(message) if message.starts_with("storage")) {
+                return e;
+            }
             AppError::Other(format!(
                 "Open storage / 打开存储记录 {}: {e}",
                 control.display()
             ))
-        })
+        })?;
+        storage.legacy = Some(legacy.into());
+        Ok((storage, db, notice))
     }
 
     pub(super) fn startup_selection(legacy: &Path, local: &Path) -> Result<Self> {
-        let (control, preferred) = Self::locations(legacy, local)?;
+        let (control, preferred) = Self::locations(local)?;
         if control == choice_dir(&preferred) {
             return Self::choice_preview(legacy, &preferred);
         }
-        Self::recovery(&control, &preferred)
+        let mut storage = Self::recovery(&control, &preferred)?;
+        storage.legacy = Some(legacy.into());
+        Ok(storage)
     }
 
-    pub(super) fn locations(legacy: &Path, local: &Path) -> Result<(PathBuf, PathBuf)> {
+    pub(super) fn locations(local: &Path) -> Result<(PathBuf, PathBuf)> {
         // Match the spelling used by canonicalized, previously selected
         // libraries, even when only the parent exists (e.g. timeFOLD).
         let resolve = |path: PathBuf| -> Result<PathBuf> {
@@ -56,42 +63,15 @@ impl Storage {
         if choice.try_exists()? || receipts(&choice).try_exists()? {
             return Ok((choice, preferred));
         }
-        let old = occupied(legacy)? || receipts(legacy).try_exists()?;
-        let new_log = preferred.join(LOG);
-        paths::check_components(&new_log)?;
-        let new = new_log.try_exists()? || receipts(&preferred).try_exists()?;
-        if old && new {
-            return Ok((choice, preferred));
-        }
-        // Never bootstrap over an orphaned custom library or a second legacy
-        // database. A committed legacy pointer may legitimately name either.
-        // A directory alone (including one containing only temporary files)
-        // is not evidence that a control record was ever published.
-        let control = if old { legacy } else { &preferred };
-        let log = control.join(LOG);
+        // A database directly in the parent could be a retained migration
+        // destination. Never create a nested library over an orphaned one.
+        let log = preferred.join(LOG);
         paths::check_components(&log)?;
         let published = log.join("000000000000.json").try_exists()?;
-        if old
-            && (preferred.join("db.sqlite").try_exists()? || preferred.join(MARKER).try_exists()?)
-        {
-            // A legacy journal may already own the new location, e.g.
-            // after a verified move back to default.
-            let owned = Self::read(legacy)?.is_some_and(|s| {
-                s.history.iter().any(|lib| lib.path == preferred) ||
-                matches!(s.record.phase, Phase::Queued(ref plan) | Phase::Copying(ref plan) if plan.target == preferred)
-            });
-            if !owned {
-                return Ok((choice, preferred));
-            }
-        }
-        if !published
-            && (root.join("db.sqlite").try_exists()?
-                || root.join(MARKER).try_exists()?
-                || (old && occupied(&preferred)?))
-        {
+        if !published && (root.join("db.sqlite").try_exists()? || root.join(MARKER).try_exists()?) {
             return fail("storageRecordsInvalid");
         }
-        Ok((control.to_owned(), preferred))
+        Ok((preferred.clone(), preferred))
     }
 
     pub(super) fn at_default(&self) -> bool {

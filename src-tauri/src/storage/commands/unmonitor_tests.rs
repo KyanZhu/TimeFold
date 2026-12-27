@@ -278,6 +278,8 @@ async fn stopped_history_survives_restart_cleanup_restore_and_readd() {
         // Marker failure must be reported before the OS opener runs.
         assert!(open_storage_location(app.state()).is_err());
         drop(state);
+        #[cfg(windows)]
+        close_on_exit(app.handle());
         drop(app);
         assert!(Storage::start(&base).is_err());
         fs::write(&marker, good).unwrap();

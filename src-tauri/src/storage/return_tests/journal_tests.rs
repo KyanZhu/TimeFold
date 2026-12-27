@@ -489,6 +489,41 @@ fn committed_wal_change_invalidates_preview() {
 }
 
 #[test]
+fn automatic_default_verifies_journals_before_opening_either_library() {
+    for mode in ["abrupt", "rollback", "spilled", "orphan"] {
+        let (_tmp, local, old, new) = dual();
+        let input = if mode == "orphan" { "abrupt" } else { mode };
+        assert!(writer(&new, input).status().unwrap().success());
+        if mode == "orphan" {
+            fs::rename(new.join("db.sqlite-wal"), local.join("saved-wal")).unwrap();
+        }
+        let before = contents(&local);
+        let legacy = contents(old.parent().unwrap());
+        for _ in 0..2 {
+            let result = Storage::discover(&old, &local);
+            if mode == "abrupt" {
+                let (s, db, notice) = result.unwrap();
+                assert!(s.at_default() && notice.is_none());
+                assert_eq!(
+                    repo::get_setting(&db, "test").unwrap().as_deref(),
+                    Some("committed")
+                );
+            } else {
+                let message = result.err().unwrap().to_string();
+                let expected = match mode {
+                    "rollback" => "storageRollbackJournal",
+                    "spilled" => "storageWalCurrentTail|TFW1",
+                    _ => "storageWalMissing",
+                };
+                assert!(message.starts_with(expected), "{mode} {message}");
+                assert_eq!(before, contents(&local));
+            }
+            assert_eq!(legacy, contents(old.parent().unwrap()));
+        }
+    }
+}
+
+#[test]
 fn rejected_wal_at_restart_keeps_both_originals_and_does_not_retry() {
     let (_tmp, local, old, new) = dual();
     assert!(writer(&new, "abrupt").status().unwrap().success());

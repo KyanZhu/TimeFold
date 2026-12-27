@@ -3,6 +3,7 @@ use crate::{db::repo, snapshot::folder, store::cas::CasStore};
 
 #[cfg(windows)]
 mod journal_tests;
+mod startup_tests;
 
 fn sandbox() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -30,6 +31,24 @@ fn fresh_discovery_and_missing_receipts_never_hide_a_library() {
     assert!(Storage::discover(&old, &local).is_err());
 }
 
+// Exercise already identified legacy controllers explicitly. Their migration
+// semantics still matter, but startup no longer searches for them.
+fn resume_legacy(old: &Path, local: &Path) -> Result<(Storage, Connection, Option<Notice>)> {
+    let root = local.join("TimeFold");
+    let preferred = if root.try_exists()? {
+        paths::directory(&root)?
+    } else {
+        root
+    }
+    .join("data");
+    let preferred = if preferred.try_exists()? {
+        paths::directory(&preferred)?
+    } else {
+        preferred
+    };
+    Storage::start_at(old, &preferred)
+}
+
 #[test]
 fn legacy_config_and_pending_return_survive_upgrade() {
     let (_tmp, local, old) = sandbox();
@@ -45,7 +64,7 @@ fn legacy_config_and_pending_return_survive_upgrade() {
     let expected = plan.target.clone();
     storage.queue(&db, plan).unwrap();
     drop(db);
-    let (mut storage, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut storage, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert_eq!(storage.record.active.path, expected);
     assert!(!storage.at_default());
@@ -55,7 +74,7 @@ fn legacy_config_and_pending_return_survive_upgrade() {
     assert!(!local.join("TimeFold").exists());
     storage.queue(&db, plan).unwrap();
     drop(db);
-    let (storage, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (storage, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert!(storage.at_default());
     assert_eq!(crate::language::read(&db).unwrap(), "zh-CN");
@@ -91,7 +110,7 @@ fn timefold_parent_via_independent_storage_round_trips_shared_objects() {
     let plan = s.plan(&db, Some(parent.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert_eq!(s.record.active.path, parent);
     assert!(s
@@ -111,14 +130,14 @@ fn timefold_parent_via_independent_storage_round_trips_shared_objects() {
     let plan = s.plan(&db, Some(staging.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert_eq!(s.record.active.path, staging);
     let plan = s.plan(&db, None).unwrap();
     assert_eq!(plan.target, new);
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert_eq!(s.record.active.path, new);
     assert!(s.plan(&db, None).is_err());
@@ -145,13 +164,13 @@ fn timefold_parent_via_independent_storage_round_trips_shared_objects() {
     let plan = s.plan(&db, Some(other)).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     let back = s.plan(&db, None).unwrap();
     assert_eq!(back.target.parent(), Some(new.as_path()));
     s.queue(&db, back).unwrap();
     drop(db);
-    let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert!(s.at_default());
     assert_eq!(repo::list_snapshots(&db, file.id).unwrap().len(), 2);
@@ -162,7 +181,7 @@ fn timefold_parent_via_independent_storage_round_trips_shared_objects() {
 fn occupied_or_replaced_default_does_not_activate() {
     let (_tmp, local, old) = sandbox();
     drop(Storage::start(&old).unwrap());
-    let (mut s, db, _) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, _) = resume_legacy(&old, &local).unwrap();
     assert_eq!(s.record.active.path, old);
     let new = local.join("TimeFold/data");
     fs::create_dir_all(&new).unwrap();
@@ -170,7 +189,7 @@ fn occupied_or_replaced_default_does_not_activate() {
     s.queue(&db, plan).unwrap();
     drop(db);
     fs::write(new.join("db.sqlite"), b"foreign").unwrap();
-    let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_some());
     assert_eq!(s.record.active.path, old);
     assert_eq!(fs::read(new.join("db.sqlite")).unwrap(), b"foreign");
@@ -209,7 +228,7 @@ fn retry_both_entries_after_source_or_target_becomes_available() {
     let plan = s.plan(&db, Some(source.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     let plan = s.plan(&db, Some(sibling.clone())).unwrap();
     assert_eq!(plan.target, sibling);
@@ -292,7 +311,7 @@ fn mixed_case_parent_returns_only_after_a_disjoint_move() {
     let plan = s.plan(&db, Some(parent.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert!(s
         .plan(&db, None)
@@ -307,12 +326,12 @@ fn mixed_case_parent_returns_only_after_a_disjoint_move() {
     let plan = s.plan(&db, Some(local.join("TIMEFOLD-TMP"))).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     let plan = s.plan(&db, None).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (s, _, notice) = Storage::discover(&old, &local).unwrap();
+    let (s, _, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert!(s.at_default());
     assert_eq!(
@@ -337,7 +356,7 @@ fn missing_shard_after_queue_reports_the_object_and_allows_retry() {
     let plan = s.plan(&db, Some(parent.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     let id = repo::insert_folder(
         &db,
@@ -361,7 +380,7 @@ fn missing_shard_after_queue_reports_the_object_and_allows_retry() {
     s.queue(&db, plan).unwrap();
     drop(db);
     fs::rename(&shard, &offline).unwrap();
-    let (mut s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (mut s, db, notice) = resume_legacy(&old, &local).unwrap();
     let error = notice.unwrap().error.unwrap();
     assert_eq!(s.record.active.path, parent);
     assert!(
@@ -376,7 +395,7 @@ fn missing_shard_after_queue_reports_the_object_and_allows_retry() {
     let plan = s.plan(&db, Some(sibling.clone())).unwrap();
     s.queue(&db, plan).unwrap();
     drop(db);
-    let (s, db, notice) = Storage::discover(&old, &local).unwrap();
+    let (s, db, notice) = resume_legacy(&old, &local).unwrap();
     assert!(notice.unwrap().error.is_none());
     assert_eq!(s.record.active.path, sibling);
     let out = local.join("restored");
@@ -402,9 +421,9 @@ fn dual() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
 }
 
 fn conflict(local: &Path, old: &Path) -> Storage {
-    let err = Storage::discover(old, local).err().unwrap().to_string();
-    assert!(err.starts_with("storageConflict"), "{err}");
-    Storage::startup_selection(old, local).unwrap()
+    // Explicit, read-only preview of an independent choice. Do not boot
+    // the default here: some tests intentionally leave its WAL unverified.
+    Storage::choice_preview(old, &local.join("TimeFold/data")).unwrap()
 }
 
 fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -475,10 +494,7 @@ fn conflict_preview_cancel_confirm_restart_twice_restore_and_return() {
     let plan = conflict(&local, &old)
         .preview_selection(&new, None)
         .unwrap();
-    Storage::startup_selection(&old, &local)
-        .unwrap()
-        .queue_selection(plan, None)
-        .unwrap();
+    conflict(&local, &old).queue_selection(plan, None).unwrap();
     assert_eq!(contents(&old), held);
     for pass in 0..2 {
         let (mut current, db, notice) = Storage::discover(&old, &local).unwrap();

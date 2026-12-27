@@ -6,6 +6,7 @@ from folder_timeline_ui import MOCK, serve
 
 STORAGE = r"""
 window.mode = location.search.slice(1);
+if (window.mode === 'fresh') localStorage.removeItem('zftm:onboarding:seen');
 const invoke = window.__TAURI_INTERNALS__.invoke;
 const source = {path:'D:\\Fixture\\Current', id:'current', default:false};
 const target = {path:'E:\\TimeFold\\历史 2026', id:'archive', default:false};
@@ -14,6 +15,7 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
   const value = await invoke(cmd,args);
   switch(cmd) {
     case 'storage_location': return source;
+    case 'storage_paths': return {preferred:'D:\\TimeFold\\data', legacy:target.path};
     case 'plugin:dialog|open': return window.pick;
     case 'preview_library':
       if (args.chosen !== target.path) throw 'Missing db.sqlite';
@@ -46,7 +48,12 @@ def verify(browser, zh):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.route("**/*", serve)
     page.add_init_script(MOCK + STORAGE + ("window.lang='zh-CN';" if zh else ""))
+    page.goto("https://fixture.invalid/index.html?fresh")
+    expect(page.get_by_role("dialog")).to_be_visible()
+    assert not page.evaluate("calls.some(c=>['preview_library','storage_paths','select_library','plugin:dialog|open'].includes(c.cmd))")
+    screenshot(page, f"first-start-{lang}")
     page.goto("https://fixture.invalid/settings")
+    expect(page.get_by_role("dialog")).to_have_count(0)
     page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
     pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
     expect(pick).to_be_in_viewport()
@@ -72,6 +79,12 @@ def verify(browser, zh):
     cancel.click()
     expect(dialog).to_have_count(0)
     assert not page.evaluate("calls.some(c=>['select_library','migrate_storage'].includes(c.cmd))")
+    dialogs = page.evaluate("calls.filter(c=>c.cmd==='plugin:dialog|open').length")
+    page.get_by_role("button", name="预览旧版备份库" if zh else "Preview previous library").click()
+    expect(dialog).to_contain_text("历史 2026")
+    assert page.evaluate("calls.filter(c=>c.cmd==='plugin:dialog|open').length") == dialogs
+    cancel.click()
+    assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
     pick.click()
     confirm.click()
     assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.digest)") == ["approved"]
@@ -84,6 +97,12 @@ def verify(browser, zh):
             screenshot(page, f"result-{lang}")
         else:
             expect(pick).to_be_visible()
+            page.get_by_role("button", name="存储设置（只读）" if zh else "Storage settings (read-only)").click()
+            expect(page.get_by_text(r"D:\TimeFold\data", exact=True)).to_be_visible()
+            expect(pick).to_have_count(0)
+            assert not page.evaluate("calls.some(c=>['select_library','migrate_storage','list_folders','get_global_settings'].includes(c.cmd))")
+            screenshot(page, f"restricted-{lang}")
+            page.get_by_role("button", name="返回" if zh else "Back", exact=True).click()
             if mode == "conflict":
                 legacy = page.get_by_text("ZFileTimeMachine", exact=False)
                 expect(legacy).to_be_hidden()

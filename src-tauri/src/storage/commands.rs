@@ -53,6 +53,26 @@ pub struct Location {
     default: bool,
 }
 
+#[derive(Serialize)]
+pub struct StoragePaths {
+    preferred: PathBuf,
+    legacy: Option<PathBuf>,
+}
+
+// Requested only from Settings. An unavailable installation is irrelevant
+// to startup. The read-only error view needs no database or filesystem I/O.
+#[tauri::command]
+pub fn storage_paths(app: AppHandle) -> Response<StoragePaths> {
+    let (legacy, local) = storage_roots()?;
+    let show_legacy = app.try_state::<AppState>().is_some()
+        && paths::check_components(&legacy).is_ok()
+        && legacy.join("db.sqlite").is_file();
+    Ok(StoragePaths {
+        preferred: local.join("TimeFold").join("data"),
+        legacy: show_legacy.then_some(legacy),
+    })
+}
+
 #[tauri::command]
 pub fn storage_location(storage: State<Mutex<Storage>>) -> Response<Location> {
     let s = storage.lock().map_err(|_| CHANGED)?;

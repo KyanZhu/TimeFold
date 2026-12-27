@@ -145,6 +145,24 @@ pub(super) fn conflict_error(error: AppError) -> String {
 }
 
 impl Storage {
+    // Reuse the guarded private SQLite view before the first writable open.
+    // With no recorded library we cannot safely establish its scratch roots.
+    #[cfg(windows)]
+    pub(super) fn check_startup_journals(root: &Path, storage: Option<&Self>) -> Result<()> {
+        for name in ["db.sqlite-journal", "db.sqlite-wal", "db.sqlite-shm"] {
+            if !root.join(name).try_exists()? {
+                continue;
+            }
+            let storage = storage.ok_or_else(|| AppError::Other("storageRecordsInvalid".into()))?;
+            let view = snapshot::open(storage, root)?;
+            view.conn
+                .execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+            storage.inspect(&view.conn, storage.record.active.clone(), false)?;
+            break;
+        }
+        Ok(())
+    }
+
     // Only offer the startup escape hatch for an offline active library with
     // an intact journal and receipts. Never bootstrap during recovery.
     pub(super) fn recovery(control: &Path, preferred: &Path) -> Result<Self> {
@@ -387,6 +405,17 @@ impl Storage {
         root: &Path,
         source: Option<&Connection>,
     ) -> Result<Selection> {
+        if let Some(choice) = self.manual_choice(root, source)? {
+            let plan = choice.preview(root, None, None)?;
+            if let Some(db) = source {
+                paths::check_watches(
+                    db,
+                    &plan.activation().path,
+                    paths::LibraryUse::NewDestination,
+                )?;
+            }
+            return Ok(plan);
+        }
         self.preview(root, source, None)
     }
 
@@ -424,6 +453,16 @@ impl Storage {
         plan: Selection,
         source: Option<&Connection>,
     ) -> Result<()> {
+        if let Some(mut choice) = self.manual_choice(&plan.target.path, source)? {
+            if let Some(db) = source {
+                paths::check_watches(
+                    db,
+                    &plan.activation().path,
+                    paths::LibraryUse::NewDestination,
+                )?;
+            }
+            return choice.queue_selection(plan, None);
+        }
         if self.preview(&plan.target.path, source, plan.wal.as_deref())? != plan {
             return fail(REPLACED);
         }

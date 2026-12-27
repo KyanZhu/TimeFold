@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FolderOpen, HardDrive } from 'lucide-react';
 import { tr } from '@/lib/i18n';
-import { pickFolder, storageLocation, previewStorage, migrateStorage, type StoragePlan } from '@/lib/tauri';
+import { pickFolder, storageLocation, storagePaths, previewStorage, migrateStorage, type StoragePlan } from '@/lib/tauri';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { SelectLibrary } from './SelectLibrary';
@@ -11,6 +11,7 @@ import { capacity } from '@/lib/storageCapacity';
 
 export function StorageLocation({ dirty }: { dirty: boolean }) {
   const { data, error } = useQuery({ queryKey: ['storage-location'], queryFn: storageLocation });
+  const { data: paths } = useQuery({ queryKey: ['storage-paths'], queryFn: storagePaths, retry: false });
   const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<StoragePlan>();
@@ -58,7 +59,8 @@ export function StorageLocation({ dirty }: { dirty: boolean }) {
             <p className="text-xs leading-relaxed text-muted-foreground">{tr('migrationDetail')}</p>
           </div>
           <div className="pt-3 border-t border-[hsl(var(--line))]">
-            <SelectLibrary disabled={dirty || busy || !!error} onBusy={setSelecting} />
+            <SelectLibrary disabled={dirty || busy || !!error} onBusy={setSelecting}
+              legacy={paths?.legacy && paths.legacy !== data.path ? paths.legacy : undefined} />
           </div>
         </>}
         {dirty && <p className="text-xs">{tr('saveBeforeMigration')}</p>}

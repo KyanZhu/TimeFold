@@ -354,13 +354,18 @@ async fn reopen_legacy_overlap_and_export_without_touching_storage() {
         .plan(&db, Some(target))
         .is_err());
     // An active or paused row at either side of the boundary still blocks reopen.
+    drop(db);
+    #[cfg(windows)]
+    close_on_exit(app.handle());
     for path in [&root, &library.join("cas"), &alias] {
         for paused in [true, false] {
-            db.execute(
-                "UPDATE folders SET active=1,paused=?,path=? WHERE id=?",
-                rusqlite::params![paused, path.to_str().unwrap(), id],
-            )
-            .unwrap();
+            existing(&library)
+                .unwrap()
+                .execute(
+                    "UPDATE folders SET active=1,paused=?,path=? WHERE id=?",
+                    rusqlite::params![paused, path.to_str().unwrap(), id],
+                )
+                .unwrap();
             let e = Storage::start(&base).err().unwrap().to_string();
             assert!(e.contains("Overlaps a watched folder"), "{e}");
         }
