@@ -3,7 +3,7 @@ import { tr, count } from '@/lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
-  Settings2, History, Pause, Play, Search, X, FileText, StickyNote, Activity, FolderX, ArrowLeft, MousePointerClick,
+  Folders, Settings2, History, Pause, Play, Search, X, FileText, StickyNote, Activity, FolderX, ArrowLeft, MousePointerClick,
 } from 'lucide-react';
 import { format } from '@/lib/time';
 import { useFolders, useToggleFolderPause } from '@/hooks/useFolders';
@@ -14,7 +14,9 @@ import { CopyPath } from '@/components/ui/CopyPath';
 import { FileTree } from '@/components/FileTree';
 import { HistoryPane } from '@/components/HistoryPane';
 import { FolderTimeline } from '@/components/FolderTimeline';
-import { ManualNoteProvider } from '@/context/ManualNoteContext';
+import { capture } from '@/lib/folderTimeline';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ManualNoteProvider, useManualNote } from '@/context/ManualNoteContext';
 import { ScanProgress } from '@/components/ScanProgress';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -102,6 +104,25 @@ function NoSelection({ files }: { files: FileEntry[] }) {
   );
 }
 
+function FolderCapture({ id, path }: { id: number; path: string }) {
+  const prompt = useManualNote();
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const save = useMutation({
+    mutationFn: (note: string | null) => capture(id, note),
+    onSuccess: point => {
+      toast(point == null ? 'info' : 'success', tr(point == null ? 'folderNoChange' : 'folderSaved'));
+      void client.invalidateQueries({ queryKey: ['folder-timeline', id] });
+      void client.invalidateQueries({ queryKey: ['cas-size'] });
+    },
+    onError: error => toast('error', diagnostic(error)),
+  });
+  return <Button icon={<Folders size={16} />} loading={save.isPending}
+    onClick={() => prompt({ scope: 'folder', path, submit: note => save.mutate(note) })}>
+    {tr('folderSave')}
+  </Button>;
+}
+
 export function FolderDetail() {
   const { id } = useParams<{ id: string }>();
   const folderId = id ? parseInt(id, 10) : undefined;
@@ -161,15 +182,16 @@ export function FolderDetail() {
 
   return (
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <ManualNoteProvider key={folderId}>
       <header
         data-tauri-drag-region
-        className="shrink-0 flex items-center gap-3.5 pl-6 pt-5 pb-4"
+        className="shrink-0 flex flex-wrap items-center gap-3.5 pl-6 pt-5 pb-4"
         style={{ paddingRight: 'max(1.25rem, var(--controls-space))' }}
       >
         <div className="w-11 h-11 rounded-[calc(12px*var(--rs))] bg-foreground/[0.055] shadow-[inset_0_0_0_1px_hsl(var(--line))] grid place-items-center shrink-0">
           {folder ? <FolderIcon name={folder.config.icon} size={20} {...folderTint(folder.config.color)} /> : <div className="skeleton w-5 h-5" />}
         </div>
-        <div data-tauri-drag-region className="flex-1 min-w-0">
+        <div data-tauri-drag-region className="flex-1 min-w-[164px]">
           <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0">
             <h1 className="text-xl font-semibold truncate">{folder?.displayName ?? <span className="skeleton inline-block w-40 h-5 align-middle" />}</h1>
             {folder && (
@@ -183,7 +205,7 @@ export function FolderDetail() {
           <div className="mt-1 flex min-w-0"><CopyPath path={folder?.path ?? ''} className="text-xs" /></div>
         </div>
         {folderId != null && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="ml-auto flex items-center gap-1.5 shrink-0">
             <IconButton
               label={isPaused ? tr('resumeWatching') : tr('pauseWatching')}
               disabled={togglePause.isPending || !folder}
@@ -197,6 +219,7 @@ export function FolderDetail() {
             <IconButton label={tr('folderSettings')} onClick={() => navigate(`/folder/${folderId}/settings`)}>
               <Settings2 size={16} />
             </IconButton>
+            {tab === 'files' && folder && <FolderCapture id={folder.id} path={folder.path} />}
             <Button icon={<History size={14} />} onClick={() => navigate(`/folder/${folderId}/recover`)} className="ml-1">
               {tr('recoverFiles')}
             </Button>
@@ -224,16 +247,15 @@ export function FolderDetail() {
 
       {folderId != null && <ScanProgress folderId={folderId} />}
 
-      <ManualNoteProvider key={folderId}>
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'timeline' && folder && (
           <ErrorBoundary label={tr('folderTimeline')}>
-            <FolderTimeline key={folder.id} folderId={folder.id} folderPath={folder.path} />
+            <FolderTimeline key={folder.id} folderId={folder.id} />
           </ErrorBoundary>
         )}
         {tab === 'files' && (
           <ErrorBoundary label={tr('files')}>
-            <aside className="w-[292px] shrink-0 flex flex-col border-r border-[hsl(var(--line))] bg-surface-sunken/40">
+            <aside className="w-[min(34%,292px)] shrink-0 flex flex-col border-r border-[hsl(var(--line))] bg-surface-sunken/40">
               <div className="p-2.5 shrink-0">
                 <div className="relative">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />

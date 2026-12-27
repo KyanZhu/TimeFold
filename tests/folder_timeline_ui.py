@@ -37,7 +37,7 @@ window.__TAURI_INTERNALS__ = {
       case 'get_dedup_stats': return null;
       case 'storage_location': return {path:'synthetic/current',default:false};
       case 'preview_storage': return {source:'synthetic/current',target:args.chosen || 'synthetic/default',
-        bytes:3145728,free:524288000,default:!args.chosen,id:'next',sourceId:'current',directoryId:'folder'};
+        bytes:116065,free:220776288256,default:!args.chosen,id:'next',sourceId:'current',directoryId:'folder'};
       case 'storage_ready': return null;
       case 'sync_language': return 'system';
       case 'get_window_material': return 'none';
@@ -54,7 +54,11 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'set_snapshot_note': versions.find(v=>v.id===args.id).note=args.note; return;
       case 'preview_diff': return { is_binary:false, too_large:false, lines:[] };
-      case 'folder_timeline': return {points:structuredClone(points),unavailable:1};
+      case 'folder_timeline': return {points:structuredClone(points),unavailable:1,
+        files:[8,7,6].map((id,i)=>({id,fileId:2,path:'sample.txt',source:i?'change':'manual',
+          createdAt:1699900000000,kind:'modified',size:10,available:true,note:null}))};
+      case 'folder_history_diff': return { is_binary:false, too_large:false,
+        lines:[{kind:'insert',content:'revision '+args.id,old_lineno:null,new_lineno:1}] };
       case 'plugin:dialog|open': return 'synthetic/empty';
       case 'preview_folder': return {destination:args.request.destination || 'synthetic/watched',
         token:'preview-'+args.request.pointId,changes,currentExcluded:0,currentUnavailable:false};
@@ -128,11 +132,14 @@ def run(page):
     expect(dialog).to_have_count(0)
     page.locator('[data-value="timeline"]').click()
     rail = page.locator("[data-folder-rail]")
-    nodes = rail.get_by_role("button")
-    expect(nodes).to_have_count(4)
+    nodes = rail.locator("[data-node]")
+    expect(nodes).to_have_count(7)
+    expect(rail.locator("select option")).to_have_count(2)
+    slider = rail.get_by_role("slider")
+    expect(slider).to_have_attribute("aria-orientation", "vertical")
     for i, label in enumerate(["Manual", "Automatic", "Unknown source", "Auto · scheduled"]):
         expect(nodes.nth(i)).to_contain_text(label)
-        expect(nodes.nth(i)).to_contain_text("Whole folder" if i < 3 else "Filtered folder")
+        expect(nodes.nth(i)).to_contain_text("Folder snapshot" if i < 3 else "Partial folder snapshot")
         expect(nodes.nth(i).locator("svg")).to_have_count(2)
     expect(page.get_by_text("1 damaged", exact=False)).to_be_visible()
     export = page.get_by_text("Preview export to empty folder", exact=True)
@@ -140,16 +147,31 @@ def run(page):
     export.click(trial=True, timeout=1000)
     if getenv("ZFTM_UI_EVIDENCE"):
         page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / "timeline-en.png")
+    rail.locator("select").select_option(index=1)
+    expect(slider).to_have_value("4")
+    expect(export).to_have_count(0)
+    expect(page.get_by_text("revision 8", exact=False)).to_be_visible()
     rail.hover()
-    for delta, idx in [(1000, 1), (100, 2), (100, 3), (100, 3), (-120, 2), (-120, 1)]:
+    page.mouse.wheel(0, 1000)
+    expect(slider).to_have_value("5")
+    expect(page.get_by_text("revision 7", exact=False)).to_be_visible()
+    box = slider.bounding_box()
+    x = box["x"] + box["width"] / 2
+    page.mouse.move(x, box["y"] + box["height"] - 6)
+    page.mouse.down()
+    page.mouse.move(x, box["y"] + 5, steps=12)
+    page.mouse.up()
+    expect(slider).to_have_value("0")
+    rail.hover()
+    for delta, idx in [(1000, 1), (100, 2), (100, 3), (100, 4), (-100, 3), (-120, 2), (-120, 1)]:
         page.mouse.wheel(0, delta)
         expect(nodes.nth(idx)).to_have_attribute("aria-current", "true")
-        expect(page.get_by_text("file-" + str(idx), exact=True)).to_be_visible()
+        expect(page.locator("section").get_by_text("sample.txt" if idx == 4 else "file-" + str(idx), exact=True).first).to_be_visible()
     assert not page.evaluate("calls.some(c=>['restore_folder','capture_folder','preview_folder','bulk_recover'].includes(c.cmd))")
     page.evaluate("window.lang='zh-CN';window.dispatchEvent(new Event('languagechange'))")
     expect(nodes.nth(1)).to_contain_text("自动")
     expect(page.locator('[aria-live="polite"] [role="status"]')).to_have_count(0)
-    expect(nodes.nth(1)).to_contain_text("整目录")
+    expect(nodes.nth(1)).to_contain_text("文件夹快照")
     expect(nodes.nth(1)).to_have_attribute("aria-current", "true")
     expect(nodes.nth(0)).to_contain_text("手动")
     expect(nodes.nth(2)).to_contain_text("来源未知")
@@ -179,7 +201,8 @@ def run(page):
         dict(request=dict(folderId=1, pointId=7, destination=None), token="preview-7", confirmInPlace=True),
         dict(request=dict(folderId=1, pointId=5, destination="synthetic/empty"), token="preview-5", confirmInPlace=False)
     ], calls
-    trigger = page.get_by_text("备份整目录", exact=True)
+    page.locator('[data-value="files"]').click()
+    trigger = page.get_by_role("button", name="文件夹快照", exact=True)
     trigger.click()
     expect(dialog).to_have_count(1)
     dialog.locator("textarea").fill("取消")
@@ -191,11 +214,14 @@ def run(page):
     if getenv("ZFTM_UI_EVIDENCE"):
         page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / "note-zh.png")
     dialog.get_by_text("创建快照").click()
-    expect(nodes.nth(0)).to_contain_text("目录备注")
+    expect(page.get_by_text("文件夹快照已保存。")).to_be_visible()
+    page.locator('[data-value="timeline"]').click()
+    expect(page.get_by_text("目录备注", exact=True)).to_be_visible()
     page.get_by_text("编辑备注", exact=True).click()
     page.locator("textarea:visible").fill("已编辑")
     page.locator("textarea:visible").press("Control+Enter")
-    expect(nodes.nth(0)).to_contain_text("已编辑")
+    expect(page.get_by_text("已编辑", exact=True)).to_be_visible()
+    page.locator('[data-value="files"]').click()
     trigger.click()
     dialog.get_by_text("创建快照").click()
     expect(page.get_by_text("备份范围内的路径和内容没有变化。")).to_be_visible()
@@ -203,7 +229,8 @@ def run(page):
     dialog.locator("textarea").fill("fault")
     dialog.get_by_text("创建快照").click()
     expect(page.get_by_role("alert")).to_contain_text("note fault")
-    expect(nodes.nth(0)).to_contain_text("已编辑")
+    page.locator('[data-value="timeline"]').click()
+    expect(page.get_by_text("已编辑", exact=True)).to_be_visible()
     assert page.evaluate("calls.filter(c=>c.cmd==='capture_folder').map(c=>c.args.note)") == ["目录备注", None, "fault"]
     assert not errors, errors
     print("PASS file and folder sources, wheel, language switch, preview, cancel, confirmation, export, dedup")
@@ -236,10 +263,13 @@ def settings_and_about(browser):
         page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
         expect(page.get_by_text("synthetic/current", exact=True)).to_be_visible()
         pick = page.get_by_text("选择文件夹…" if zh else "Choose folder…", exact=True)
+        expect(page.get_by_text("迁移备份数据库" if zh else "Migrate the backup database", exact=True)).to_be_visible()
         pick.click()
         dialog = page.get_by_role("alertdialog")
         expect(dialog).to_contain_text("synthetic/empty")
         expect(dialog).to_contain_text("synthetic/current")
+        expect(dialog).to_contain_text("0.12 MB")
+        expect(dialog).to_contain_text("220.78 GB")
         if getenv("ZFTM_UI_EVIDENCE"):
             page.screenshot(path=Path(getenv("ZFTM_UI_EVIDENCE")) / f"storage-{lang}.png")
         dialog.get_by_text("取消" if zh else "Cancel", exact=True).click()
@@ -250,7 +280,7 @@ def settings_and_about(browser):
             expect(dialog).to_contain_text("synthetic/default")
         else:
             pick.click()
-        dialog.get_by_text("确认并退出" if zh else "Confirm and quit", exact=True).click()
+        dialog.get_by_text("确认并重启" if zh else "Confirm and restart", exact=True).click()
         moves = page.evaluate("calls.filter(c=>c.cmd==='migrate_storage').map(c=>c.args.plan.target)")
         assert moves == ["synthetic/default" if zh else "synthetic/empty"], moves
         assert not errors, errors

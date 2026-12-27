@@ -4,9 +4,11 @@
 
 Open **Settings → Storage** (**设置 → 存储空间**). Wait for any scan, restore or cleanup to finish. Save or revert other settings. Choose a dedicated, existing, empty local folder, including on another drive. Keep both disks online. Use a private directory with appropriate permissions. Copied files inherit destination permissions.
 
-Review the source, destination, estimated bytes and available space. The estimate includes SQLite logical pages, the content store and auxiliary files. The check reserves another 16 MiB. Filesystem allocation, new snapshots, journals and SQLite temporary files can require more. Confirmation saves a request and quits. Reopen the program to copy and verify the data. Avoid editing watched files until monitoring resumes. Edits made while the app is closed have no live watcher.
+Review the source, destination, estimated size and available space in decimal MB or GB. The estimate includes SQLite logical pages, the content store and auxiliary files. The check reserves another 16 MiB. Filesystem allocation, new snapshots, journals and SQLite temporary files can require more. Confirmation saves a request and restarts TimeFold. If restart fails, wait for the app to exit, then reopen the same executable manually. Check the active location on the result screen. Avoid editing watched files until monitoring resumes. Edits made while the app is closed have no live watcher.
 
-Use **Move back to default** to copy the latest library into a new `library-<uuid>` below the default data directory. This preserves the initial database and later changes. There is no automatic source deletion, merge or in-place rollback.
+On Windows, **Move back to default** targets `%LOCALAPPDATA%\TimeFold\data`. When the current library is its parent `%LOCALAPPDATA%\TimeFold`, first use **Choose folder** to migrate to a separate empty sibling such as `%LOCALAPPDATA%\TimeFold-tmp`. After the first restart and verification, select **Move back to default** and check the destination before confirming the second restart. Keep the parent and intermediate libraries. Do not copy a directory into itself.
+
+If a previous default is retained, TimeFold chooses a fresh `library-<uuid>` under the default directory. An unrelated nonempty directory blocks the operation. This preserves the initial database and later changes. There is no automatic source deletion, merge or in-place rollback.
 
 ## Recovery
 
@@ -18,7 +20,7 @@ Use **Move back to default** to copy the latest library into a new `library-<uui
 
 ## On-disk contract
 
-The original `directories::ProjectDirs::data_local_dir()` is the stable default. See [platform paths](../README.md#where-your-data-lives). Its `.storage-v1` directory holds ordered, immutable JSON records. The highest contiguous record identifies the active library and any pending operation. The sibling directory named by appending `.storage-activations` to the default directory name records activated library identities and detects a stale or missing journal. It cannot authorize activation by itself. Preserve both directories. Erasing all control data together with the default library can be indistinguishable from first use.
+Existing installations retain their original control directory (`directories::ProjectDirs::data_local_dir()`). Fresh Windows installations use `%LOCALAPPDATA%\TimeFold\data` for the control directory and initial library. Conflicting activation logs require manual investigation. See [platform paths](../README.md#where-your-data-lives). Its `.storage-v1` directory holds ordered, immutable JSON records. The highest contiguous record identifies the active library and any pending operation. The sibling directory named by appending `.storage-activations` to the control directory name records activated library identities and detects a stale or missing journal. It cannot authorize activation by itself. Preserve both directories. Erasing all control data together with the default library can be indistinguishable from first use.
 
 The active root contains `db.sqlite`, `cas/`, `activity.log` when present, and future auxiliary files. The `storage_library_id` setting and `cas/.library-id` must match the record. Configured libraries open without SQLite CREATE. Existing 0.3.2 libraries at the default path are adopted in place. A fresh install can migrate immediately with zero snapshots. Old binaries do not understand storage records. Do not alternate them with this build.
 

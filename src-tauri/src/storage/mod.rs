@@ -1,4 +1,4 @@
-//! The default data directory is the stable control location. Each committed
+//! The first library directory stays the control location across upgrades. Each committed
 //! record is immutable. Only the latest record names the writable library.
 use crate::{db, watcher::ignore, AppError};
 use rusqlite::{Connection, OpenFlags};
@@ -12,9 +12,16 @@ use std::{
 use uuid::Uuid;
 
 mod commands;
+mod defaults;
 pub(crate) mod paths;
+#[cfg(windows)]
+pub(crate) mod restart;
 mod transfer;
 pub use commands::*;
+#[cfg(all(test, windows))]
+mod restart_tests;
+#[cfg(test)]
+mod return_tests;
 #[cfg(test)]
 mod tests;
 
@@ -96,6 +103,16 @@ impl Library {
         Ok(())
     }
 
+    fn check_source(&self) -> Result<()> {
+        self.check().map_err(|e| {
+            AppError::Other(format!(
+                "Verify source database and marker / 核对源库及标识 {} / {}: {e}",
+                self.path.join("db.sqlite").display(),
+                self.path.join(MARKER).display()
+            ))
+        })
+    }
+
     fn open(&self) -> Result<Connection> {
         self.check()?;
         if paths::free(&self.path)? == 0 {
@@ -151,15 +168,27 @@ impl Plan {
         {
             return fail(CHANGED);
         }
-        active.check()?;
+        active.check_source()?;
         let dir = if self.default {
-            if active.default
-                || self.target != storage.default.join(format!("library-{}", self.id))
-                || self.target.try_exists()?
-            {
-                return fail(CHANGED);
+            // A pre-upgrade queued plan must keep its exact approved target.
+            let legacy = storage.preferred != storage.default
+                && matches!(&storage.record.phase, Phase::Copying(plan) if plan == self)
+                && self.target == storage.default.join(format!("library-{}", self.id));
+            if legacy {
+                if active.default
+                    || self.target.try_exists()?
+                    || paths::identity(&storage.default)? != self.directory_id
+                {
+                    return fail(CHANGED);
+                }
+                storage.default.clone()
+            } else {
+                let (target, dir, identity) = storage.destination(&self.id)?;
+                if target != self.target || identity != self.directory_id {
+                    return fail(CHANGED);
+                }
+                dir
             }
-            &storage.default
         } else {
             if self.target.parent().is_none()
                 || paths::directory(&self.target)? != self.target
@@ -177,14 +206,21 @@ impl Plan {
             if fs::read_dir(&self.target)?.next().is_some() {
                 return fail(NONEMPTY);
             }
-            &self.target
+            if paths::identity(&self.target)? != self.directory_id {
+                return fail(CHANGED);
+            }
+            self.target.clone()
         };
-        if paths::identity(dir)? != self.directory_id {
-            return fail(CHANGED);
-        }
         paths::check_watches(conn, &self.target)?;
-        let bytes = transfer::estimate(&self.source, conn)?;
-        let free = paths::free(dir)?;
+        let bytes = transfer::estimate(&self.source, conn).map_err(|e| {
+            AppError::Other(format!(
+                "Inventory / 读取源库 {}: {e}",
+                self.source.display()
+            ))
+        })?;
+        let free = paths::free(&dir).map_err(|e| {
+            AppError::Other(format!("Free space / 检查可用空间 {}: {e}", dir.display()))
+        })?;
         capacity(bytes, free)?;
         Ok((bytes, free))
     }
@@ -213,6 +249,7 @@ struct Record {
 
 pub struct Storage {
     default: PathBuf,
+    preferred: PathBuf,
     seq: usize,
     history: Vec<Library>,
     record: Record,
@@ -309,6 +346,7 @@ impl Storage {
         }
         Ok(record.map(|record| Self {
             default: default.into(),
+            preferred: default.into(),
             seq: entries.len(),
             history,
             record,
@@ -366,6 +404,7 @@ impl Storage {
         fs::create_dir_all(default.join(LOG))?;
         paths::sync_dir(&default)?;
         let mut storage = Self {
+            preferred: default.clone(),
             default,
             seq: 0,
             history: vec![],
@@ -413,17 +452,36 @@ impl Storage {
     }
 
     fn plan(&self, conn: &Connection, chosen: Option<PathBuf>) -> Result<Plan> {
+        self.record.active.check_source()?;
+        paths::directory(&self.default.join(LOG)).map_err(|e| {
+            AppError::Other(format!(
+                "Locate activation log / 定位存储记录 {}: {e}",
+                self.default.join(LOG).display()
+            ))
+        })?;
         let id = new_id();
         let (target, default, directory_id) = if let Some(path) = chosen {
-            let real = paths::directory(&path)?;
-            let identity = paths::identity(&real)?;
+            let real = paths::directory(&path).map_err(|e| {
+                AppError::Other(format!(
+                    "Open selected folder / 打开所选目录 {}: {e}",
+                    path.display()
+                ))
+            })?;
+            let identity = paths::identity(&real).map_err(|e| {
+                AppError::Other(format!(
+                    "Identify selected folder / 识别所选目录 {}: {e}",
+                    real.display()
+                ))
+            })?;
             (real, false, identity)
         } else {
-            (
-                self.default.join(format!("library-{id}")),
-                true,
-                paths::identity(&self.default)?,
-            )
+            let (target, _, identity) = self.destination(&id).map_err(|e| {
+                AppError::Other(format!(
+                    "Default destination / 准备默认位置 {}: {e}",
+                    self.preferred.display()
+                ))
+            })?;
+            (target, true, identity)
         };
         let mut plan = Plan {
             source: self.record.active.path.clone(),
@@ -435,7 +493,13 @@ impl Storage {
             bytes: 0,
             free: 0,
         };
-        (plan.bytes, plan.free) = plan.check(self, conn)?;
+        (plan.bytes, plan.free) = plan.check(self, conn).map_err(|e| {
+            AppError::Other(format!(
+                "Check migration / 检查迁移 {} → {}: {e}",
+                plan.source.display(),
+                plan.target.display()
+            ))
+        })?;
         Ok(plan)
     }
 
@@ -444,10 +508,16 @@ impl Storage {
             return fail(CHANGED);
         }
         plan.check(self, conn)?;
-        probe(if plan.default {
-            &self.default
+        let writable = if plan.default {
+            self.destination(&plan.id)?.1
         } else {
-            &plan.target
+            plan.target.clone()
+        };
+        probe(&writable).map_err(|e| {
+            AppError::Other(format!(
+                "Write check / 检查写入权限 {}: {e}",
+                writable.display()
+            ))
         })?;
         self.phase(Phase::Queued(plan))
     }
@@ -488,7 +558,12 @@ impl Storage {
         }
     }
 
+    #[cfg(any(not(windows), test))]
     pub(crate) fn start(default: &Path) -> Result<(Self, Connection, Option<Notice>)> {
+        Self::start_at(default, default)
+    }
+
+    fn start_at(default: &Path, preferred: &Path) -> Result<(Self, Connection, Option<Notice>)> {
         paths::check_components(default)?;
         let pin = receipts(default);
         paths::check_components(&pin)?;
@@ -502,6 +577,7 @@ impl Storage {
             None if pin.try_exists()? => return fail(CHANGED),
             None => Self::bootstrap(default)?,
         };
+        storage.preferred = preferred.to_path_buf();
         if let Phase::Preparing { fresh } = storage.record.phase {
             if pin.try_exists()? {
                 return fail(CHANGED);

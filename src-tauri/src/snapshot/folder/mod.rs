@@ -1,4 +1,6 @@
 //! Folder points own a sealed namespace independently of mutable file identities.
+mod history;
+pub use history::history_diff;
 mod restore;
 mod scan;
 #[cfg(test)]
@@ -124,6 +126,7 @@ pub struct Point {
 #[derive(Debug, Serialize, Default)]
 pub struct Timeline {
     points: Vec<Point>,
+    files: Vec<history::FilePoint>,
     unavailable: usize,
 }
 
@@ -216,16 +219,17 @@ pub(crate) fn verify_all(db: &Connection, cas: &CasStore) -> Result<(), AppError
 
 pub fn timeline(db: &Connection, cas: &CasStore, folder_id: i64) -> Result<Timeline, AppError> {
     folder(db, folder_id)?;
-    let mut stmt = db.prepare("SELECT id FROM folder_points WHERE folder_id=? ORDER BY id")?;
-    let mut result = Timeline::default();
+    let mut stmt =
+        db.prepare("SELECT id FROM folder_points WHERE folder_id=? ORDER BY created_at,id")?;
+    let mut result = Timeline {
+        files: history::files(db, cas, folder_id)?,
+        ..Timeline::default()
+    };
     let mut previous = Tree::default();
     let mut verified = HashMap::new();
     for id in stmt.query_map([folder_id], |r| r.get(0))? {
         match read_point(db, cas, folder_id, id?, &mut verified) {
             Ok((mut point, tree)) => {
-                if !result.points.is_empty() && tree.entries == previous.entries {
-                    continue;
-                }
                 point.entries = changes(&previous, &tree, true);
                 result.points.push(point);
                 previous = tree;

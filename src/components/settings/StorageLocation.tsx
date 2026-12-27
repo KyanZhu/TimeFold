@@ -1,15 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FolderOpen, HardDrive } from 'lucide-react';
-import { tr, locale } from '@/lib/i18n';
+import { tr } from '@/lib/i18n';
 import { pickFolder, storageLocation, previewStorage, migrateStorage, type StoragePlan } from '@/lib/tauri';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { Group } from './Group';
-
-function capacity(bytes: number) {
-  return `${bytes.toLocaleString(locale)} B (${(bytes / 1048576).toLocaleString(locale, { maximumFractionDigits: 2 })} MiB)`;
-}
+import { capacity } from '@/lib/storageCapacity';
 
 export function StorageLocation({ dirty }: { dirty: boolean }) {
   const { data, error } = useQuery({ queryKey: ['storage-location'], queryFn: storageLocation });
@@ -47,6 +44,10 @@ export function StorageLocation({ dirty }: { dirty: boolean }) {
             <HardDrive size={15} />{data.default ? tr('defaultLocation') : tr('customLocation')}
           </div>
           <p className="text-sm break-all select-text font-mono">{data.path}</p>
+          <div className="space-y-1">
+            <h4 className="text-sm font-medium">{tr('migrationTitle')}</h4>
+            <p className="text-xs leading-relaxed text-muted-foreground">{tr('migrationDetail')}</p>
+          </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => void preview(false)} disabled={dirty || busy || !!error}>
               <FolderOpen size={14} />{tr('chooseLocation')}

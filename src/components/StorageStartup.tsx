@@ -16,8 +16,8 @@ export function StorageStartup({ failure, notice, onContinue }: {
         <HardDrive className="text-primary" />
         <h1 className="font-semibold">{title}</h1>
         {notice && <div className="text-sm space-y-2 break-all select-text">
-          <p>{tr('storageFrom')}<br />{notice.source}</p>
-          <p>{tr('storageTo')}<br />{notice.target}</p>
+          <p><strong>{tr('migrationActive')}</strong><br />{notice.error ? notice.source : notice.target}</p>
+          <p>{tr(notice.error ? 'storageTo' : 'storageFrom')}<br />{notice.error ? notice.target : notice.source}</p>
         </div>}
         <p className="text-sm text-muted-foreground">
           {failure ? tr('storageRecovery') : !notice ? tr('storageWait') : notice.error ? tr('migrationRetry') : tr('migrationKeep')}

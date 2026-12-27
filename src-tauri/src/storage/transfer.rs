@@ -12,7 +12,10 @@ use std::io::Read;
 type Inventory = BTreeMap<PathBuf, Option<u64>>;
 
 fn collect(base: &Path, rel: &Path, out: &mut Inventory) -> Result<()> {
-    for entry in fs::read_dir(base.join(rel))? {
+    let dir = base.join(rel);
+    for entry in fs::read_dir(&dir)
+        .map_err(|e| AppError::Other(format!("Read directory / 读取目录 {}: {e}", dir.display())))?
+    {
         let path = rel.join(entry?.file_name());
         if path == Path::new(LOG)
             || path == Path::new(MARKER)
@@ -27,7 +30,9 @@ fn collect(base: &Path, rel: &Path, out: &mut Inventory) -> Result<()> {
         {
             continue;
         }
-        let m = paths::plain(&base.join(&path))?;
+        let item = base.join(&path);
+        let m = paths::plain(&item)
+            .map_err(|e| AppError::Other(format!("Inspect / 检查 {}: {e}", item.display())))?;
         out.insert(path.clone(), m.is_file().then_some(m.len()));
         if m.is_dir() {
             collect(base, &path, out)?;
@@ -213,9 +218,22 @@ fn database_hash(conn: &Connection) -> Result<Vec<u8>> {
 pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     let base = &source.path;
     let target = &plan.target;
-    if plan.default {
+    if paths::overlaps(base, target) {
+        return fail(CHANGED);
+    }
+    let empty = plan.directory_id.strip_prefix("empty:");
+    if plan.default && empty.is_none() {
+        let parent = target
+            .parent()
+            .ok_or_else(|| AppError::Other(CHANGED.into()))?;
+        paths::check_components(parent)?;
+        if !parent.try_exists()? {
+            fs::create_dir(parent)?;
+        }
+        paths::check_components(parent)?;
         fs::create_dir(target)?;
     }
+    paths::check_components(target)?;
     if fs::read_dir(target)?.next().is_some() {
         return fail(NONEMPTY);
     }
@@ -256,7 +274,9 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     if target.join(LOG).try_exists()? || inventory(target)? != files {
         return fail(CHANGED);
     }
-    if !plan.default && paths::identity(target)? != plan.directory_id {
+    if (!plan.default || empty.is_some())
+        && paths::identity(target)? != empty.unwrap_or(&plan.directory_id)
+    {
         return fail(CHANGED);
     }
     plan.library().open()

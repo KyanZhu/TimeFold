@@ -74,3 +74,17 @@ pub async fn restore_folder(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn folder_history_diff(
+    folder_id: i64,
+    scope: String,
+    id: i64,
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<crate::diff::DiffResult, String> {
+    run(state, move |db, cas| {
+        folder::history_diff(db, cas, folder_id, &scope, id, &path)
+    })
+    .await
+}

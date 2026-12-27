@@ -1,0 +1,121 @@
+//! Existing activation logs remain authoritative in their original location.
+//! The default *destination* can change independently of that control directory.
+use super::*;
+
+const CONFLICT: &str = "Conflicting backup locations. Keep both copies and check the storage records / 备份位置冲突，请保留两份数据并核对存储记录";
+const STAGE: &str = "The current library contains the default path. First use Choose folder to migrate to a separate empty folder outside TimeFold. After verification, move back to default. Keep the original folder / 当前库包含默认路径。请先用“选择文件夹”迁移到 TimeFold 以外的独立空文件夹，校验完成后再点“迁回默认位置”。请保留原目录";
+
+fn occupied(path: &Path) -> Result<bool> {
+    paths::check_components(path)?;
+    Ok(path.try_exists()? && fs::read_dir(path)?.next().transpose()?.is_some())
+}
+
+impl Storage {
+    #[cfg(any(windows, test))]
+    pub(super) fn discover(
+        legacy: &Path,
+        local: &Path,
+    ) -> Result<(Self, Connection, Option<Notice>)> {
+        let root = local.join("TimeFold");
+        let preferred = root.join("data");
+        let old = occupied(legacy)? || receipts(legacy).try_exists()?;
+        let new_log = preferred.join(LOG);
+        paths::check_components(&new_log)?;
+        let new = new_log.try_exists()? || receipts(&preferred).try_exists()?;
+        if old && new {
+            return fail(format!(
+                "{CONFLICT}: {} / {}",
+                legacy.display(),
+                preferred.display()
+            ));
+        }
+        // Never bootstrap over an orphaned custom library or a second legacy
+        // database. A committed legacy pointer may legitimately name either.
+        if !legacy.join(LOG).try_exists()?
+            && !new
+            && (root.join("db.sqlite").try_exists()?
+                || root.join(MARKER).try_exists()?
+                || (old && occupied(&preferred)?))
+        {
+            return fail(format!(
+                "{CONFLICT}: {} / {}",
+                legacy.display(),
+                root.display()
+            ));
+        }
+        let control = if old { legacy } else { &preferred };
+        Self::start_at(control, &preferred).map_err(|e| {
+            AppError::Other(format!(
+                "Open storage / 打开存储记录 {}: {e}",
+                control.display()
+            ))
+        })
+    }
+
+    pub(super) fn at_default(&self) -> bool {
+        let active = &self.record.active;
+        active.path == self.preferred
+            || (active.default && active.path.parent() == Some(&self.preferred))
+    }
+
+    // Preview is read-only. Pin the nearest existing parent when even the
+    // TimeFold directory is absent; re-evaluate the exact same pin at startup.
+    pub(super) fn destination(&self, id: &str) -> Result<(PathBuf, PathBuf, String)> {
+        let root = &self.preferred;
+        if self.at_default() {
+            return fail(CHANGED);
+        }
+        if paths::overlaps(&self.record.active.path, root) {
+            return fail(format!("{STAGE}: {}", root.display()));
+        }
+        paths::check_components(root)?;
+        if let Some(parent) = root.parent() {
+            if self.preferred != self.default
+                && (parent.join("db.sqlite").try_exists()? || parent.join(MARKER).try_exists()?)
+                && !self.history.iter().any(|lib| lib.path == parent)
+            {
+                return fail(format!("{CONFLICT}: {}", parent.display()));
+            }
+        }
+        let retained = self.history.iter().find(|lib| lib.path == *root);
+        let target = if let Some(lib) = retained {
+            // A previous verified default is never overwritten or merged.
+            lib.check()?;
+            root.join(format!("library-{id}"))
+        } else {
+            root.clone()
+        };
+        // Only a previously retained TimeFold parent can enclose a clean
+        // default. It must no longer be the source of this migration.
+        for lib in &self.history {
+            if paths::overlaps(&lib.path, &target) && lib.path != *root {
+                if Some(lib.path.as_path()) != root.parent() || lib.path == self.record.active.path
+                {
+                    return fail(format!("{CONFLICT}: {}", lib.path.display()));
+                }
+                lib.check()?;
+            }
+        }
+        if target.try_exists()? {
+            if retained.is_some() || occupied(&target)? {
+                return fail(format!("{NONEMPTY}: {}", target.display()));
+            }
+            let identity = paths::identity(&target)?;
+            return Ok((target.clone(), target, format!("empty:{identity}")));
+        }
+        let mut dir = target
+            .parent()
+            .ok_or_else(|| AppError::Other(CHANGED.into()))?;
+        while !dir.try_exists()? {
+            dir = dir
+                .parent()
+                .ok_or_else(|| AppError::Other(CHANGED.into()))?;
+        }
+        let real = paths::directory(dir)?;
+        if real != dir {
+            return fail(CHANGED);
+        }
+        let identity = paths::identity(dir)?;
+        Ok((target, real, identity))
+    }
+}

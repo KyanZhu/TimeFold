@@ -35,7 +35,7 @@ No cloud. No git. No command line. Just your files, safely versioned, on your ow
 
 ## What's new in 0.3.3 (local test build)
 
-Browse verified folder snapshots with the mouse wheel, add notes when saving manually, and preview an export or in-place restore. Existing per-file history remains separate. Settings → Storage can [move the library](docs/storage-migration.md) to an empty local folder. About identifies KyanZhu as the maintainer of this fork and TheHolyOneZ as the original author.
+Browse file versions and verified folder snapshots together. Add notes when saving manually and preview an export or in-place restore for eligible folder snapshots. Settings → Storage can [move the library](docs/storage-migration.md) to an empty local folder. About identifies KyanZhu as the maintainer of this fork and TheHolyOneZ as the original author.
 
 Before testing, quit the app and back up the entire original data directory and watched files separately. Do **not** alternate versions. Older versions ignore storage moves and folder snapshots.
 
@@ -199,15 +199,15 @@ Found the version you need? Click **Restore this version** (or double-click it, 
 
 ### Folder timeline (development branch)
 
-Open a watched folder and choose **Folder timeline**. **Back up folder** takes a manual snapshot. Automatic folders are scanned when monitoring starts, after debounced changes or on the configured schedule. Scroll over the dates to move one verified backup at a time. The oldest visible backup supplies the baseline. A move shows the old path leaving and the new path appearing. Manual and automatic labels describe the trigger independently of the scope.
+On the **Files** tab, choose **Folder snapshot** for a manual capture. Automatic scans run when monitoring starts, after debounced changes or on the configured schedule. In **Folder timeline**, scroll the right rail one record at a time, drag the slider, select a record or jump to the latest saved record on a local date. Dates are navigation aids. File records show the last known paths and compare saved bytes with the preceding version of that file. Missing history can make the list incomplete or stale. Only verified folder snapshots support folder recovery. Each compares with the preceding available folder snapshot.
 
 - A folder manifest records relative paths, directories including empty ones, file lengths and SHA-256 digests. Two scans must agree. Each point pins its own objects in the shared store. Retention runs at capture time independently of per-file history. Watching a large tree can delay other database operations. Close writers before capture or recovery. A double scan cannot provide filesystem-level isolation.
-- **Filtered folder** means exclusions, depth or size limits, or manual-only paths in automatic scans left gaps. Only the saved subset can be exported. Missing or damaged manifests, pins or content invalidate the point. Unreadable entries, unsafe names and links can prevent capture. This format covers ordinary file bytes and paths, excluding permissions, timestamps, alternate streams and link relationships.
+- **Partial folder snapshot** means exclusions, depth or size limits, or manual-only paths in automatic scans left gaps. Only the saved subset can be exported. Missing or damaged manifests, pins or content invalidate the point. Unreadable entries, unsafe names and links can prevent capture. This format covers ordinary file bytes and paths, excluding permissions, timestamps, alternate streams and link relationships.
 - Prefer **Preview export to empty folder**. Choose an existing empty directory outside all watched folders and app storage. The preview compares the point with the watched folder where available. Export uses exclusive creation, then verifies paths and bytes. If interrupted, preserve the partial export and retry in another empty directory.
 - For a complete tree, **Preview in place** requires a separate confirmation. The app verifies a staged tree, moves the originals (including later additions) into a sibling `ZFTM-rollback-*/originals`, checks them, then installs and checks the chosen tree. It attempts to undo failed moves without overwriting conflicts. Keep the rollback directory until you have checked the result. These moves are not a single atomic operation.
 - To undo a completed restore, stop monitoring and close writers, set the restored contents aside, then move the contents of `originals` back into the empty watched folder. After an interruption keep all three locations, including `staging`. Compare the paths and hashes in `recovery.json` before moving anything. Never merge over conflicting files.
 
-在监控目录中打开 **目录时间轴**，点击 **备份整目录** 可手动保存。自动监控会在启动、变更合并后或定时扫描时记录变化。在左侧日期上滚动即可逐个查看有备份的时点。记录的是普通文件内容和目录结构，含空目录，不包含权限、时间戳、备用数据流或链接关系。大目录的两次扫描可能让其他操作等待，备份或恢复前请先关闭写入程序。
+在 **文件** 页点击 **文件夹快照** 可手动保存。自动监控会在启动、变更合并后或定时扫描时记录变化。在 **目录时间轴** 右侧滚动、拖动滑块或点选记录，可逐条查看文件版本和文件夹快照。日期定位到当天最新记录。单文件记录仅显示当时已知的路径，不能用来恢复整个文件夹。记录的是普通文件内容和目录结构，含空目录，不包含权限、时间戳、备用数据流或链接关系。大目录的两次扫描可能让其他操作等待，备份或恢复前请先关闭写入程序。
 
 优先将选定时点导出到监控范围外的空目录。含排除项或超限文件的记录仅可导出已保存部分。原位恢复需要额外确认，当前全部原件会移到同级 `ZFTM-rollback-*/originals`。回退时先暂停监控、关闭写入程序，将恢复后的内容另存，再将原件移回空监控目录。多次移动并非原子操作。如中断，请保留监控目录、`originals` 和 `staging`，对照 `recovery.json` 核对路径和哈希，避免覆盖冲突文件。
 
@@ -232,9 +232,9 @@ Lost multiple files at once? Bad refactor that touched 80 files? Accidentally de
 
 ### Notes & Search
 
-The file history camera, the file tree's **Save a version now** action and **Back up folder** open one optional note prompt before saving. Submit a blank note to save without one, or cancel to skip capture. A duplicate or failed capture leaves earlier notes intact. Edit a note later on its file version or folder point. Automatic and pre-restore captures never prompt.
+The file history camera, the file tree's **Save a version now** action and **Folder snapshot** open one optional note prompt before saving. Submit a blank note to save without one, or cancel to skip capture. A duplicate or failed capture leaves earlier notes intact. Edit a note later on its file version or folder point. Automatic and pre-restore captures never prompt.
 
-在文件历史中点击相机、在文件树右键选择 **立即保存版本**，或点击 **备份整目录**，都会先弹出一次可选备注框。留空可直接创建，取消则不创建。去重或失败不会改动旧备注。事后仍可为指定文件版本或目录节点添加、修改和移除备注。自动备份及恢复前保护不会弹框。
+在文件历史中点击相机、在文件树右键选择 **立即保存版本**，或点击 **文件夹快照**，都会先弹出一次可选备注框。留空可直接创建，取消则不创建。去重或失败不会改动旧备注。事后仍可为指定文件版本或目录节点添加、修改和移除备注。自动备份及恢复前保护不会弹框。
 
 Attach plain-text notes to any **file** or any **snapshot**:
 
@@ -435,17 +435,17 @@ TimeFold/
 
 ## Where Your Data Lives
 
-Go to **Settings → Storage** to see the active backup folder. Select an empty local folder on this or another drive, review the paths and space estimate, then choose **Confirm and quit**. Reopen the app to copy and verify history before monitoring starts. Keep both drives connected and avoid editing watched files during the move.
+Go to **Settings → Storage** to see the active backup folder. Select an empty local folder on this or another drive, review the paths and space estimate, then choose **Confirm and restart**. TimeFold restarts automatically and verifies the copy before activating it. If needed, reopen the same executable manually. Keep both drives connected and avoid editing watched files during the move.
 
-**Move back to default** copies the current history to a fresh subfolder under the default location. Each previous library stays on disk. Keep the default directory and its adjacent activation records even when using another drive. See [migration and recovery](docs/storage-migration.md) before moving, restoring or removing any files manually.
+**Move back to default** copies current history into the default location. If a previous default library is retained there, a fresh subfolder preserves it. Each previous library stays on disk. Keep the default directory and its adjacent activation records even when using another drive. See [migration and recovery](docs/storage-migration.md) before moving, restoring or removing any files manually.
 
-TimeFold keeps the original ZFileTimeMachine data paths for compatibility.
+TimeFold continues to use existing libraries and activation records in place. On Windows, upgrades preserve the original control directory at `%LOCALAPPDATA%\zfiletimemachine\ZFileTimeMachine\data`. The table lists the defaults for new installations.
 
 | Platform | Location |
 |---|---|
 | **Linux** | `~/.local/share/zfiletimemachine/` |
 | **macOS** | `~/Library/Application Support/com.zfiletimemachine.ZFileTimeMachine/` |
-| **Windows** | `%LOCALAPPDATA%\zfiletimemachine\ZFileTimeMachine\data\` |
+| **Windows** | `%LOCALAPPDATA%\TimeFold\data\` |
 
 The active library contains these files.
 

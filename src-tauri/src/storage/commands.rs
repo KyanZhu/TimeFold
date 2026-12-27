@@ -46,10 +46,10 @@ pub struct Location {
 #[tauri::command]
 pub fn storage_location(storage: State<Mutex<Storage>>) -> Response<Location> {
     let s = storage.lock().map_err(|_| CHANGED)?;
-    s.record.active.check()?;
+    s.record.active.check_source()?;
     Ok(Location {
         path: s.record.active.path.clone(),
-        default: s.record.active.default,
+        default: s.at_default(),
     })
 }
 
@@ -78,11 +78,21 @@ pub async fn migrate_storage(app: AppHandle, plan: Plan) -> Response<()> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    // Explicit quit. The next launch performs the copy even after a crash.
+    // Queue is durable. Only startup may consume it, even after a crash.
     if let Ok(mut supervisor) = app.state::<AppState>().supervisor.lock() {
         supervisor.stop_all();
     }
-    app.exit(0);
+    #[cfg(windows)]
+    {
+        if let Err(e) = std::env::current_exe()
+            .and_then(|path| restart::spawn(&mut std::process::Command::new(path)))
+        {
+            restart::warn(e);
+        }
+        app.exit(0);
+    }
+    #[cfg(not(windows))]
+    app.request_restart();
     Ok(())
 }
 
@@ -93,6 +103,8 @@ pub fn launch(app: AppHandle) {
         if !matches!(result, Ok(None)) {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
             }
         }
         let _ = app.state::<Startup>().0.set(result);
@@ -104,6 +116,12 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
     let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
         .ok_or(CHANGED)?;
     let default = dirs.data_local_dir();
+    #[cfg(windows)]
+    let (storage, conn, notice) = {
+        let base = directories::BaseDirs::new().ok_or(CHANGED)?;
+        Storage::discover(default, base.data_local_dir()).map_err(String::from)?
+    };
+    #[cfg(not(windows))]
     let (storage, conn, notice) =
         Storage::start(default).map_err(|e| format!("{} — {e}", default.display()))?;
     ignore::protect_path(&receipts(&storage.default));

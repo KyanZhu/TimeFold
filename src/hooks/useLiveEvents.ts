@@ -22,6 +22,7 @@ export function useLiveEvents() {
       if (existing) clearTimeout(existing);
       const t = setTimeout(() => {
         qc.invalidateQueries({ queryKey: ['files', folderId] });
+        qc.invalidateQueries({ queryKey: ['folder-timeline', folderId] });
         fileInvalidateTimers.current.delete(folderId);
       }, 1_200);
       fileInvalidateTimers.current.set(folderId, t);

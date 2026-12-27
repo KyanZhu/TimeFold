@@ -209,6 +209,8 @@ fn file_only_history_never_becomes_a_directory_point_and_gc_respects_pins() {
         .unwrap();
     f.reopen();
     assert!(f.list().points.is_empty());
+    assert_eq!(f.list().files.len(), 1);
+    assert_eq!(f.list().files[0].path, "report");
     assert_eq!(repo::list_snapshots(&f.db, file.id).unwrap()[0].source, "");
     fs::write(f.root.join("report"), b"shared").unwrap();
     fs::write(f.root.join("copy"), b"shared").unwrap();
@@ -549,4 +551,62 @@ fn locked_original_rolls_back_earlier_moves() {
         &f.root,
         &expected([("a", Some(b"first")), ("z", Some(b"locked"))]),
     );
+}
+
+#[test]
+fn dense_file_events_renames_missing_bytes_and_manifest_diffs_are_independent() {
+    let f = Fixture::new();
+    let file = repo::upsert_file(&f.db, f.id, "renamed", false, None, 0).unwrap();
+    let other = repo::upsert_file(&f.db, f.id, "nested/b", false, None, 0).unwrap();
+    let mut ids = Vec::new();
+    for (id, content, source) in [
+        (file.id, "before", "manual"),
+        (other.id, "other", "change"),
+        (file.id, "after", "change"),
+    ] {
+        let hash = f.cas.put(content.as_bytes()).unwrap();
+        let size = content.len() as i64;
+        repo::increment_cas_ref(&f.db, &hash, size).unwrap();
+        ids.push(
+            repo::insert_snapshot(&f.db, id, &hash, size, 0, source)
+                .unwrap()
+                .id,
+        );
+    }
+    f.db.execute_batch("UPDATE snapshots SET created_at=100;UPDATE files SET deleted_at=200;")
+        .unwrap();
+    f.db.execute("INSERT INTO rename_events(file_id,old_rel_path,new_rel_path,at) VALUES(?,'original','renamed',110)",[file.id]).unwrap();
+    let events = f.list().files;
+    assert_eq!(
+        events.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [ids[2], ids[1], ids[0]]
+    );
+    assert_eq!(events[0].path, "original");
+    assert_eq!(events[0].kind, "modified");
+    assert_eq!(events[1].path, "nested/b");
+    assert!(events.iter().all(|p| p.available));
+    let before = history_diff(&f.db, &f.cas, f.id, "file", ids[2], "").unwrap();
+    assert_eq!(before.lines[0].content, "before");
+    assert_eq!(before.lines[1].content, "after");
+    assert!(history_diff(&f.db, &f.cas, f.id + 1, "file", ids[2], "").is_err());
+    assert!(history_diff(&f.db, &f.cas, f.id, "folder", ids[0], "").is_err());
+    fs::write(f.root.join("a"), b"one").unwrap();
+    let first = f.save("initial");
+    assert_eq!(first, ids[0]);
+    fs::write(f.root.join("a"), b"two").unwrap();
+    let second = f.save("manual");
+    fs::remove_file(f.root.join("a")).unwrap();
+    let diff = history_diff(&f.db, &f.cas, f.id, "folder", second, "a").unwrap();
+    assert_eq!(diff.lines[0].content, "one");
+    assert_eq!(diff.lines[1].content, "two");
+    let hash = repo::get_snapshot(&f.db, ids[2])
+        .unwrap()
+        .unwrap()
+        .content_hash;
+    f.cas.remove(&hash).unwrap();
+    let list = f.list();
+    assert_eq!(list.files.len(), 3);
+    assert!(!list.files[0].available);
+    assert_eq!(list.points.len(), 2);
+    assert!(history_diff(&f.db, &f.cas, f.id, "file", ids[2], "").is_err());
 }

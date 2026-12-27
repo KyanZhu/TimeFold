@@ -39,6 +39,10 @@ impl AppState {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    if !storage::restart::ready() {
+        return;
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -188,6 +192,7 @@ pub fn run() {
             commands::snapshots::list_snapshots,
             commands::snapshots::trigger_manual_snapshot,
             commands::timeline::folder_timeline,
+            commands::timeline::folder_history_diff,
             commands::timeline::capture_folder,
             commands::timeline::set_folder_point_note,
             commands::timeline::preview_folder,
