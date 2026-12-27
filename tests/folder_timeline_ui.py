@@ -2,6 +2,7 @@
 No server, native client, existing browser profile or real paths are used.
 """
 from pathlib import Path
+import re
 from os import getenv
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
@@ -139,7 +140,10 @@ def run(page):
     expect(slider).to_have_attribute("aria-orientation", "vertical")
     for i, label in enumerate(["Manual", "Automatic", "Unknown source", "Auto · scheduled"]):
         row = nodes.nth(6 - i)
-        expect(row).to_contain_text(label)
+        expect(row).not_to_contain_text(label)
+        expect(row).to_have_accessible_name(re.compile(re.escape(label)))
+        expect(row.locator("time")).to_have_text(re.compile(r"^\d{2}:\d{2}$"))
+        expect(row).to_have_attribute("title", re.compile(r"\d{2}:\d{2}:\d{2}\.\d{3}"))
         expect(row).not_to_contain_text("Folder snapshot")
         if i == 3:
             expect(row).to_contain_text("Partial")
@@ -174,12 +178,14 @@ def run(page):
         expect(page.locator("section").get_by_text("sample.txt" if idx < 3 else "file-" + str(6 - idx), exact=True).first).to_be_visible()
     assert not page.evaluate("calls.some(c=>['restore_folder','capture_folder','preview_folder','bulk_recover'].includes(c.cmd))")
     page.evaluate("window.lang='zh-CN';window.dispatchEvent(new Event('languagechange'))")
-    expect(nodes.nth(5)).to_contain_text("自动")
+    expect(nodes.nth(5)).to_have_accessible_name(re.compile("自动"))
+    expect(nodes.nth(5)).not_to_contain_text("自动")
     expect(page.locator('[aria-live="polite"] [role="status"]')).to_have_count(0)
     expect(nodes.nth(5)).not_to_contain_text("文件夹快照")
     expect(nodes.nth(5)).to_have_attribute("aria-current", "true")
-    expect(nodes.nth(6)).to_contain_text("手动")
-    expect(nodes.nth(4)).to_contain_text("来源未知")
+    expect(nodes.nth(6)).to_have_accessible_name(re.compile("手动"))
+    expect(nodes.nth(6)).not_to_contain_text("手动")
+    expect(nodes.nth(4)).to_have_accessible_name(re.compile("来源未知"))
     page.get_by_text("预览原位恢复").click()
     expect(dialog.get_by_text("new.txt", exact=True)).to_be_visible()
     expect(dialog.get_by_text("old/empty/", exact=True)).to_be_visible()

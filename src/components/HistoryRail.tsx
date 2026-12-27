@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { CalendarDays, ChevronDown, ChevronRight, FileText, Folders } from 'lucide-react';
+import { CalendarDays, Camera, ChevronDown, ChevronRight, CircleHelp, FileText, Folders, Zap } from 'lucide-react';
 import type { HistoryNode, RailModel } from '@/lib/historyNodes';
 import { format } from '@/lib/time';
 import { tr } from '@/lib/i18n';
-import { SnapshotSource } from './SnapshotSource';
 import { HistoryTrack } from './HistoryTrack';
 
 interface Props {
@@ -17,17 +16,31 @@ interface Props {
   collapsed: Set<string>;
 }
 
-function caption(node: HistoryNode) {
-  return node.scope === 'folder' ? node.record.note?.trim() : node.batch ? null : node.record.path;
+function rowSource(source: string) {
+  switch (source) {
+    case 'manual': return [Camera, tr('pointManual')] as const;
+    case 'interval': return [Zap, tr('pointScheduled')] as const;
+    case 'pre-rewind': return [Zap, tr('pointProtection')] as const;
+    case 'change':
+    case 'initial':
+    case 'first-scan': return [Zap, tr('pointAuto')] as const;
+    default: return [CircleHelp, tr('pointUnknown')] as const;
+  }
 }
 
-function warning(node: HistoryNode) {
-  if (node.scope === 'folder') return node.record.excluded || node.record.oversized ? tr('historyScoped') : null;
-  return node.batch ? tr('historyNoRestore') : !node.record.available ? tr('capacityUnavailable') : null;
+function rowContent(node: HistoryNode) {
+  const path = node.scope === 'file' && !node.batch ? node.record.path : null;
+  // An unsealed initial batch represents many files, not its first file's note.
+  const note = node.scope === 'folder' || path ? node.record.note?.trim() : null;
+  const status = node.scope === 'folder'
+    ? node.record.excluded || node.record.oversized ? tr('historyScoped') : null
+    : node.batch ? tr('historyNoRestore') : !node.record.available ? tr('capacityUnavailable') : null;
+  return { path, note, status };
 }
 
 function rowHeight(node: HistoryNode) {
-  return 52 + (caption(node) ? 16 : 0) + (node.batch ? 16 : 0) + (warning(node) ? 16 : 0);
+  const { path, note, status } = rowContent(node);
+  return 34 + 16 * [path, note, node.batch, status].filter(Boolean).length;
 }
 
 export function HistoryRail({ model, index, disabled, select, jump, toggle, collapsed }: Props) {
@@ -129,22 +142,27 @@ export function HistoryRail({ model, index, disabled, select, jump, toggle, coll
             const folder = node.scope === 'folder' || !!node.batch;
             const Icon = folder ? Folders : FileText;
             const tone = folder ? 'bg-primary text-primary-foreground' : 'bg-positive text-white';
-            const name = caption(node);
-            const status = warning(node);
+            const { path, note, status } = rowContent(node);
+            const [Source, source] = rowSource(node.record.source);
+            const time = new Date(node.record.createdAt);
+            const description = [format(time, 'yyyy-MM-dd HH:mm:ss.SSS'), source,
+              node.batch && tr('historyInitial'), status, path, note].filter(Boolean).join('\n');
             return <button key={node.key} data-node={node.key} aria-current={active} disabled={disabled}
-              style={{ ...style, height: item.size }} onClick={() => select(node.key)} title={name || undefined}
+              style={{ ...style, height: item.size }} onClick={() => select(node.key)}
+              title={description} aria-label={description}
               className="absolute inset-x-0 top-0 flex w-full items-center pl-2 gap-1 text-left focus-visible:outline-offset-[-2px]">
               <span className={`w-[23px] h-[23px] shrink-0 grid place-items-center ${folder ? 'rounded-md' : 'rounded-full'} ${tone} ${active ? 'ring-4 ring-primary/20' : ''}`}>
                 <Icon size={14} />
               </span>
               <span className={`flex-1 min-w-0 px-1.5 py-1 rounded-md ${active ? 'bg-primary/10 text-primary' : 'hover:bg-foreground/5'}`}>
-                <time className="block font-semibold text-sm">{format(new Date(node.record.createdAt), 'HH:mm:ss.SSS')}</time>
-                <span className={`block truncate text-xs ${node.record.source === 'manual' ? 'text-primary' : 'text-positive'}`}>
-                  <SnapshotSource source={node.record.source} />
+                <span className="flex items-center gap-1">
+                  <time className="font-semibold text-sm tabular-nums" dateTime={time.toISOString()}>{format(time, 'HH:mm')}</time>
+                  <Source size={13} aria-hidden className={Source === Camera ? 'text-primary' : Source === Zap ? 'text-positive' : 'text-muted-foreground'} />
                 </span>
-                {node.batch && <span className="block text-xs">{tr('historyInitial')}</span>}
+                {path && <bdi className="block truncate text-xs text-muted-foreground">{path.split(/[\\/]/).pop()}</bdi>}
+                {note && <span className="block truncate text-xs text-muted-foreground">{note}</span>}
+                {node.batch && <span className="block truncate text-xs">{tr('historyInitial')}</span>}
                 {status && <span className="block text-xs text-caution">{status}</span>}
-                {name && <span className="block truncate text-xs text-muted-foreground">{name}</span>}
               </span>
             </button>;
           })}

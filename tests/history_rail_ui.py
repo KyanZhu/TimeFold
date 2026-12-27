@@ -17,8 +17,8 @@ const manifest = {id:1, source:'initial', createdAt:start+25, excluded:0, oversi
   entries:files.map(f=>({path:f.path, size:f.size, kind:'added', directory:false}))};
 window.data = {initial, files, points:[manifest], unavailable:0};
 window.multi = () => {
-  files.unshift({...files[0], id:201, path:'later.txt', source:'change', createdAt:start+day*2},
-    {...files[0], id:202, source:'manual', path:'manual.txt', createdAt:start+day+1});
+  files.unshift({...files[0], id:201, path:'nested/later.txt', source:'change', createdAt:start+day*2},
+    {...files[0], id:202, source:'manual', path:'nested\\manual.txt', note:'version note', createdAt:start+day+1});
   data.points.unshift(...[5,4,3,2].map(id=>({...manifest,id,createdAt:start+(id===5?2*day+1:day),
     note:'point '+id,source:id%2?'manual':'change', entries:[manifest.entries[id]]})));
 };
@@ -103,6 +103,10 @@ def exercise(browser, theme, before):
     screenshot(page, 'after-closed-'+theme)
     click_mark(page, rail.locator('[data-mark=day-2026-12-26] .history-dot'))
     expect(active).to_have_attribute('data-node', 'file-202')
+    assert active.inner_text().splitlines() == ['16:17', 'manual.txt', 'version note']
+    assert 'nested\\manual.txt' in active.get_attribute('title')
+    assert '16:17:01.133' in active.get_attribute('title')
+    expect(active.locator('.lucide-camera')).to_have_count(1)
     expect(slider).to_have_attribute('max', '3')
     expect(top).to_have_attribute('aria-expanded', 'false')
     expect(last).to_have_attribute('aria-expanded', 'false')
@@ -129,6 +133,11 @@ def exercise(browser, theme, before):
     expect(slider).to_have_value('3')
     rail.locator('select').select_option('2026-12-27')
     expect(active).to_have_attribute('data-node','folder-5')
+    expect(active.locator('.lucide-camera')).to_have_count(1)
+    earlier = rail.locator('[data-node="file-201"]')
+    assert earlier.inner_text().splitlines() == ['16:17', 'later.txt', 'refresh']
+    assert 'nested/later.txt' in earlier.get_attribute('title')
+    expect(earlier.locator('.lucide-zap')).to_have_count(1)
     expect(top).to_have_attribute('aria-expanded', 'false')
     mid.click()
     expect(rail.locator('.history-point')).to_have_count(5)
