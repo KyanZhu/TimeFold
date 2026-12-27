@@ -18,8 +18,10 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
     case 'preview_library':
       if (args.chosen !== target.path) throw 'Missing db.sqlite';
       return {source, target, versions:3, points:3, notes:7, folders:2, watching:1,
-        latest:1798372800000, recovery:window.mode==='offline', digest:'approved', identity:['original']};
+        latest:1798372800000, recovery:['offline','conflict'].includes(window.mode),
+        conflict:window.mode==='conflict' ? {generations:[2,2]} : undefined, digest:'approved', identity:['original']};
     case 'storage_ready':
+      if (window.mode === 'conflict') throw 'storageConflict:\nD:\\TimeFold\\data\nD:\\Fixture\\ZFileTimeMachine\\data';
       if (window.mode === 'offline') throw source.path + ' (offline)';
       if (window.mode === 'success') return {source:source.path,target:target.path,selection:true,error:null};
       return null;
@@ -73,20 +75,37 @@ def verify(browser, zh):
     assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.digest)") == ["approved"]
     assert not page.evaluate("calls.some(c=>c.cmd==='migrate_storage')")
     page.set_viewport_size({"width": 650, "height": 480})
-    for mode in ["success", "offline"]:
+    for mode in ["success", "offline", "conflict"]:
         page.goto("https://fixture.invalid/settings?" + mode)
         if mode == "success":
             expect(page.get_by_role("status")).to_contain_text("历史 2026")
             screenshot(page, f"result-{lang}")
         else:
             expect(pick).to_be_visible()
-            screenshot(page, f"offline-{lang}")
+            if mode == "conflict":
+                legacy = page.get_by_text("ZFileTimeMachine", exact=False)
+                expect(legacy).to_be_hidden()
+                page.locator("summary").click()
+                expect(legacy).to_be_visible()
+                page.locator("summary").click()
+            screenshot(page, f"{mode}-{lang}")
             pick.click()
             expect(confirm).to_be_in_viewport()
-            expect(dialog).to_contain_text("离线" if zh else "offline")
+            if mode == "conflict":
+                expect(dialog).not_to_contain_text("离线" if zh else "offline")
+                expect(dialog).to_contain_text("历史 2026")
+                expect(dialog).to_contain_text("7 条备注" if zh else "7 notes")
+                cancel.click()
+                expect(dialog).to_have_count(0)
+                assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
+                pick.click()
+                confirm.click()
+                assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.conflict.generations)") == [[2, 2]]
+            else:
+                expect(dialog).to_contain_text("离线" if zh else "offline")
     assert not errors, errors
     page.close()
-    print("PASS", lang, "storage, cancel, invalid, confirm, active path, recovery")
+    print("PASS", lang, "storage, cancel, invalid, confirm, active path, recovery, conflict")
 
 
 if __name__ == "__main__":

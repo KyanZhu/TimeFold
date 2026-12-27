@@ -9,7 +9,11 @@ export function StorageStartup({ failure, notice, onContinue }: {
   notice?: StorageNotice;
   onContinue?: () => void;
 }) {
-  const title = failure ? tr('storageUnavailable') : !notice ? tr('storageOpening')
+  const [message, ...locations] = failure?.split('\n') ?? [];
+  const [code, reason] = message?.split(':') ?? [];
+  const conflict = code === 'storageConflict';
+  const records = code === 'storageRecordsInvalid';
+  const title = conflict ? tr('storageConflict') : failure ? tr('storageUnavailable') : !notice ? tr('storageOpening')
     : notice.selection ? tr(notice.error ? 'selectionStopped' : 'selectionSucceeded')
     : notice.error ? tr('migrationStopped') : tr('migrationSucceeded');
   return (
@@ -19,15 +23,24 @@ export function StorageStartup({ failure, notice, onContinue }: {
         <h1 className="font-semibold">{title}</h1>
         {notice && <div className="text-sm space-y-2 break-all select-text">
           <p><strong>{tr('migrationActive')}</strong><br />{notice.error ? notice.source : notice.target}</p>
-          <p>{tr(notice.error ? 'storageTo' : 'storageFrom')}<br />{notice.error ? notice.target : notice.source}</p>
+          {notice.source !== notice.target &&
+            <p>{tr(notice.error ? 'storageTo' : 'storageFrom')}<br />{notice.error ? notice.target : notice.source}</p>}
         </div>}
         <p className="text-sm text-muted-foreground">
-          {failure ? tr('storageRecovery') : !notice ? tr('storageWait')
+          {conflict ? tr('storageConflictHelp') : failure ? tr('storageRecovery') : !notice ? tr('storageWait')
             : notice.selection ? tr(notice.error ? 'selectionRetry' : 'selectionKeep')
             : notice.error ? tr('migrationRetry') : tr('migrationKeep')}
         </p>
-        {(failure || notice?.error) && <p className="text-xs break-all select-text text-destructive">{failure || notice?.error}</p>}
-        {failure && <SelectLibrary recovery />}
+        {conflict && locations.length > 0 && <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{tr('storageConflictPaths')}</summary>
+          <ul className="space-y-2 pt-2 select-text break-all font-mono">
+            {[...new Set(locations)].map(path => <li key={path}>{path}</li>)}
+          </ul>
+        </details>}
+        {!conflict && (failure || notice?.error) && <p className="text-xs break-all select-text text-destructive">
+          {records ? tr('storageRecordsInvalid') : failure || notice?.error}
+        </p>}
+        {failure && !records && <SelectLibrary recovery conflict={conflict} initialError={conflict ? reason : undefined} />}
         {failure && <Button onClick={() => void storageQuit()}>{tr('quit')}</Button>}
         {notice && <Button onClick={onContinue}>{tr('continueStorage')}</Button>}
       </section>

@@ -8,13 +8,25 @@ import { Sheet } from '@/components/ui/Sheet';
 interface Props {
   disabled?: boolean;
   recovery?: boolean;
+  conflict?: boolean;
+  initialError?: string;
   onBusy?: (value: boolean) => void;
 }
 
-export function SelectLibrary({ disabled, recovery, onBusy }: Props) {
+const problems = [
+  'storageRecordsInvalid', 'storageMarkerMissing', 'storageOperationPending', 'storageOverlap',
+  'storageLocked', 'storageIncompatible', 'storageRootMissing', 'storageSelectionChanged',
+  'storageVerificationFailed',
+] as const;
+
+function describeProblem(error: string) {
+  return tr(problems.find(key => key === error) ?? 'storageVerificationFailed');
+}
+
+export function SelectLibrary({ disabled, recovery, conflict, initialError, onBusy }: Props) {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<LibrarySelection>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError ?? '');
 
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -65,15 +77,17 @@ export function SelectLibrary({ disabled, recovery, onBusy }: Props) {
       <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
         <Database size={14} />{tr('selectLibrary')}
       </Button>
-      <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>
+      {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
-      {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', error)}</p>}
+      {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', conflict ? describeProblem(error) : error)}</p>}
       {plan && <Sheet open label={tr('selectionConfirm')} role="alertdialog" dismissible={!busy} onClose={() => setPlan(undefined)}>
         <h2 className="px-5 pt-5 pb-3 shrink-0 text-md font-semibold">{tr('selectionConfirm')}</h2>
         <div className="min-h-0 overflow-y-auto px-5 space-y-3 text-sm leading-relaxed">
           <dl className="text-xs space-y-2">
-            {[[tr(plan.recovery ? 'selectionOffline' : 'storageFrom'), plan.source.path],
-              [tr('storageTo'), plan.target.path]].map(([label, path]) => (
+            {[
+              ...(plan.conflict ? [] : [[tr(plan.recovery ? 'selectionOffline' : 'storageFrom'), plan.source.path]]),
+              [tr('storageTo'), plan.target.path],
+            ].map(([label, path]) => (
                 <div key={label}>
                   <dt className="text-muted-foreground">{label}</dt>
                   <dd className="select-text break-all font-mono">{path}</dd>
@@ -87,8 +101,8 @@ export function SelectLibrary({ disabled, recovery, onBusy }: Props) {
             </p>}
             <p className="text-xs">{tr('selectionWatches', plan.folders, plan.watching)}</p>
           </div>
-          <p>{tr('selectionImpact')}</p>
-          <p className="text-xs text-muted-foreground">{tr('selectionSafety')}</p>
+          <p>{tr(plan.conflict ? 'storageConflictImpact' : 'selectionImpact')}</p>
+          <p className="text-xs text-muted-foreground">{tr(plan.conflict ? 'storageConflictSafety' : 'selectionSafety')}</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2 p-5 shrink-0">
           <Button ref={cancel} data-autofocus disabled={busy} onClick={() => setPlan(undefined)}>{tr('cancel')}</Button>

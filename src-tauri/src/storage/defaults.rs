@@ -1,4 +1,4 @@
-//! Existing activation logs remain authoritative in their original location.
+//! An explicit, verified resolution outranks the two original journals.
 //! The default *destination* can change independently of that control directory.
 use super::*;
 
@@ -11,12 +11,14 @@ fn occupied(path: &Path) -> Result<bool> {
 }
 
 impl Storage {
-    #[cfg(any(windows, test))]
     pub(super) fn discover(
         legacy: &Path,
         local: &Path,
     ) -> Result<(Self, Connection, Option<Notice>)> {
         let (control, preferred) = Self::locations(legacy, local)?;
+        if control == choice_dir(&preferred) {
+            return Self::start_choice(legacy, &preferred);
+        }
         Self::start_at(&control, &preferred).map_err(|e| {
             AppError::Other(format!(
                 "Open storage / 打开存储记录 {}: {e}",
@@ -25,7 +27,14 @@ impl Storage {
         })
     }
 
-    #[cfg(any(windows, test))]
+    pub(super) fn startup_selection(legacy: &Path, local: &Path) -> Result<Self> {
+        let (control, preferred) = Self::locations(legacy, local)?;
+        if control == choice_dir(&preferred) {
+            return Self::choice_preview(legacy, &preferred);
+        }
+        Self::recovery(&control, &preferred)
+    }
+
     pub(super) fn locations(legacy: &Path, local: &Path) -> Result<(PathBuf, PathBuf)> {
         // Match the spelling used by canonicalized, previously selected
         // libraries, even when only the parent exists (e.g. timeFOLD).
@@ -39,16 +48,20 @@ impl Storage {
         };
         let root = resolve(local.join("TimeFold"))?;
         let preferred = resolve(root.join("data"))?;
+        // Never bootstrap in the resolution journal or fall back from a
+        // missing/corrupt decision to an older installation.
+        let choice = choice_dir(&preferred);
+        paths::check_components(&choice)?;
+        paths::check_components(&receipts(&choice))?;
+        if choice.try_exists()? || receipts(&choice).try_exists()? {
+            return Ok((choice, preferred));
+        }
         let old = occupied(legacy)? || receipts(legacy).try_exists()?;
         let new_log = preferred.join(LOG);
         paths::check_components(&new_log)?;
         let new = new_log.try_exists()? || receipts(&preferred).try_exists()?;
         if old && new {
-            return fail(format!(
-                "{CONFLICT}: {} / {}",
-                legacy.display(),
-                preferred.display()
-            ));
+            return Ok((choice, preferred));
         }
         // Never bootstrap over an orphaned custom library or a second legacy
         // database. A committed legacy pointer may legitimately name either.
@@ -57,16 +70,26 @@ impl Storage {
         let control = if old { legacy } else { &preferred };
         let log = control.join(LOG);
         paths::check_components(&log)?;
-        if !log.join("000000000000.json").try_exists()?
+        let published = log.join("000000000000.json").try_exists()?;
+        if old
+            && (preferred.join("db.sqlite").try_exists()? || preferred.join(MARKER).try_exists()?)
+        {
+            // A legacy journal may already own the new location, e.g.
+            // after a verified move back to default.
+            let owned = Self::read(legacy)?.is_some_and(|s| {
+                s.history.iter().any(|lib| lib.path == preferred) ||
+                matches!(s.record.phase, Phase::Queued(ref plan) | Phase::Copying(ref plan) if plan.target == preferred)
+            });
+            if !owned {
+                return Ok((choice, preferred));
+            }
+        }
+        if !published
             && (root.join("db.sqlite").try_exists()?
                 || root.join(MARKER).try_exists()?
                 || (old && occupied(&preferred)?))
         {
-            return fail(format!(
-                "{CONFLICT}: {} / {}",
-                legacy.display(),
-                root.display()
-            ));
+            return fail("storageRecordsInvalid");
         }
         Ok((control.to_owned(), preferred))
     }
@@ -91,12 +114,12 @@ impl Storage {
         if let Some(parent) = root.parent() {
             if self.preferred != self.default
                 && (parent.join("db.sqlite").try_exists()? || parent.join(MARKER).try_exists()?)
-                && !self.history.iter().any(|lib| lib.path == parent)
+                && !self.libraries().any(|lib| lib.path == parent)
             {
                 return fail(format!("{CONFLICT}: {}", parent.display()));
             }
         }
-        let retained = self.history.iter().find(|lib| lib.path == *root);
+        let retained = self.libraries().find(|lib| lib.path == *root);
         let target = if let Some(lib) = retained {
             // A previous verified default is never overwritten or merged.
             lib.check()?;
@@ -106,7 +129,7 @@ impl Storage {
         };
         // Only a previously retained TimeFold parent can enclose a clean
         // default. It must no longer be the source of this migration.
-        for lib in &self.history {
+        for lib in self.libraries() {
             if paths::overlaps(&lib.path, &target) && lib.path != *root {
                 if Some(lib.path.as_path()) != root.parent() || lib.path == self.record.active.path
                 {

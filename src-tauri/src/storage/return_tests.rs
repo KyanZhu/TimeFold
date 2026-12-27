@@ -389,3 +389,347 @@ fn missing_shard_after_queue_reports_the_object_and_allows_retry() {
     assert_eq!(fs::read(out.join("file")).unwrap(), b"latest");
     assert_eq!(cas.get_verified(&hash).unwrap(), b"latest");
 }
+
+fn dual() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
+    let (dir, local, old) = sandbox();
+    let new = local.join("TimeFold/data");
+    drop(Storage::start(&old).unwrap());
+    drop(Storage::start(&new).unwrap());
+    (dir, local, old, new)
+}
+
+fn conflict(local: &Path, old: &Path) -> Storage {
+    let err = Storage::discover(old, local).err().unwrap().to_string();
+    assert!(err.starts_with("storageConflict"), "{err}");
+    Storage::startup_selection(old, local).unwrap()
+}
+
+fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = vec![];
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.push((path.clone(), vec![]));
+            files.extend(contents(&path));
+        } else {
+            files.push((path.clone(), fs::read(path).unwrap()));
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn conflict_preview_cancel_confirm_restart_twice_restore_and_return() {
+    let (_tmp, local, old, new) = dual();
+    let watched = local.join("watched");
+    fs::create_dir(&watched).unwrap();
+    let (s, db, _) = Storage::start(&new).unwrap();
+    let add = |path: &Path| {
+        repo::insert_folder(&db, path.to_str().unwrap(), "folder", &Default::default())
+            .unwrap()
+            .id
+    };
+    let active = add(&watched);
+    let stopped = add(&local.join("stopped"));
+    let deleted = add(&local.join("deleted"));
+    repo::stop_watching(&db, stopped).unwrap();
+    db.execute("UPDATE folders SET deleted_at=1 WHERE id=?", [deleted])
+        .unwrap();
+    let cas = CasStore::managed(s.record.active.clone());
+    let file = repo::upsert_file(&db, active, "file.bin", false, None, 0).unwrap();
+    let versions = [b"first".as_slice(), b"second\x00\xff"];
+    let mut points = vec![];
+    for bytes in versions {
+        fs::write(watched.join("file.bin"), bytes).unwrap();
+        let hash = cas.put_with_compression(bytes, true).unwrap();
+        repo::increment_cas_ref(&db, &hash, bytes.len() as i64).unwrap();
+        repo::insert_snapshot(&db, file.id, &hash, bytes.len() as i64, 0, "manual").unwrap();
+        points.push(
+            folder::capture_manual(&db, &cas, active, Some("point note"))
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    db.execute_batch("UPDATE files SET note='file note'; UPDATE snapshots SET note='version note'")
+        .unwrap();
+    drop(db);
+    let before = contents(&local);
+    let plan = conflict(&local, &old)
+        .preview_selection(&new, None)
+        .unwrap();
+    let summary = serde_json::to_value(&plan).unwrap();
+    assert_eq!(summary["versions"], 2);
+    assert_eq!(summary["points"], 2);
+    assert_eq!(summary["notes"], 5);
+    assert_eq!(summary["watching"], 1);
+    assert_eq!(plan.target.path, new);
+    drop(plan);
+    assert_eq!(contents(&local), before);
+
+    let held = contents(&old);
+    let controls = contents(&new.join(LOG));
+    let plan = conflict(&local, &old)
+        .preview_selection(&new, None)
+        .unwrap();
+    Storage::startup_selection(&old, &local)
+        .unwrap()
+        .queue_selection(plan, None)
+        .unwrap();
+    assert_eq!(contents(&old), held);
+    for pass in 0..2 {
+        let (mut current, db, notice) = Storage::discover(&old, &local).unwrap();
+        assert_eq!(notice.is_some(), pass == 0);
+        assert!(current.at_default() && current.record.preserve_history);
+        assert_eq!(current.record.active.path, new);
+        assert_eq!(contents(&old), held);
+        assert_eq!(contents(&new.join(LOG)), controls);
+        let monitored = repo::monitored_folders(&db).unwrap();
+        assert_eq!(monitored.len(), 1);
+        assert!(monitored[0].id == active && monitored[0].paused);
+        for id in [stopped, deleted] {
+            let item = repo::get_folder(&db, id).unwrap().unwrap();
+            assert!(!item.active && !item.paused && item.deleted_at.is_none());
+        }
+        let snaps = repo::list_snapshots(&db, file.id).unwrap();
+        let timeline = serde_json::to_value(folder::timeline(&db, &cas, active).unwrap()).unwrap();
+        assert_eq!(snaps.len(), 2);
+        assert_eq!(
+            repo::list_files(&db, active, false).unwrap()[0]
+                .note
+                .as_deref(),
+            Some("file note")
+        );
+        for (i, bytes) in versions.iter().enumerate() {
+            assert_eq!(snaps[1 - i].note.as_deref(), Some("version note"));
+            assert_eq!(
+                cas.get_verified(&snaps[1 - i].content_hash).unwrap(),
+                *bytes
+            );
+            assert_eq!(timeline["points"][i]["note"], "point note");
+            let out = local.join(format!("export-{pass}-{i}"));
+            fs::create_dir(&out).unwrap();
+            let req = folder::Request {
+                folder_id: active,
+                point_id: points[i],
+                destination: Some(out.to_str().unwrap().into()),
+            };
+            let preview = folder::preview(&db, &cas, &req).unwrap();
+            folder::restore(&db, &cas, &req, &preview.token, false).unwrap();
+            assert_eq!(fs::read(out.join("file.bin")).unwrap(), *bytes);
+        }
+        if pass == 1 {
+            let back = current.preview_selection(&old, Some(&db)).unwrap();
+            current.queue_selection(back, Some(&db)).unwrap();
+        }
+    }
+    for _ in 0..2 {
+        let (s, db, _) = Storage::discover(&old, &local).unwrap();
+        assert_eq!(s.record.active.path, old);
+        assert!(s.preview_selection(&new, Some(&db)).is_ok());
+    }
+}
+
+#[test]
+fn conflict_failure_never_activates_or_retries_without_confirmation() {
+    for case in [
+        "marker",
+        "pending",
+        "locked",
+        "corrupt",
+        "edited",
+        "receipt",
+        "offline",
+        "changed_log",
+    ] {
+        let (_tmp, local, old, new) = dual();
+        let mut s = conflict(&local, &old);
+        assert!(s.preview_selection(&local, None).is_err());
+        assert!(s.preview_selection(&new.join("cas"), None).is_err());
+        let plan = s.preview_selection(&new, None).unwrap();
+        s.queue_selection(plan, None).unwrap();
+        let mut held = None;
+        match case {
+            "marker" => fs::remove_file(new.join(MARKER)).unwrap(),
+            "pending" => fs::write(new.join(COPYING), b"interrupted").unwrap(),
+            "locked" => {
+                let db = existing(&new).unwrap();
+                db.execute_batch("BEGIN IMMEDIATE").unwrap();
+                held = Some(db);
+            }
+            "corrupt" => fs::write(new.join("db.sqlite"), b"broken").unwrap(),
+            "receipt" => fs::write(receipts(&new).join("000000000000.json"), b"broken").unwrap(),
+            "offline" => fs::rename(&new, local.join("offline")).unwrap(),
+            "changed_log" => Storage::read(&old)
+                .unwrap()
+                .unwrap()
+                .phase(Phase::Ready)
+                .unwrap(),
+            _ => repo::set_setting(&existing(&new).unwrap(), "language", "zh-CN").unwrap(),
+        }
+        let original = contents(&old);
+        let selected = (held.is_none() && new.exists()).then(|| contents(&new));
+        let err = Storage::discover(&old, &local).err().unwrap().to_string();
+        assert!(err.starts_with("storageConflict:"), "{case} {err}");
+        assert_eq!(contents(&old), original);
+        assert_eq!(
+            (held.is_none() && new.exists()).then(|| contents(&new)),
+            selected
+        );
+        drop(held);
+        assert!(Storage::discover(&old, &local).is_err());
+        assert!(!receipts(&choice_dir(&new)).exists());
+        if case == "locked" {
+            let mut s = conflict(&local, &old);
+            let retry = s.preview_selection(&old, None).unwrap();
+            s.queue_selection(retry, None).unwrap();
+            assert_eq!(
+                Storage::discover(&old, &local)
+                    .unwrap()
+                    .0
+                    .record
+                    .active
+                    .path,
+                old
+            );
+        }
+    }
+}
+
+#[test]
+fn conflict_keeps_custom_library_and_ignores_stale_legacy_after_activation() {
+    let (_tmp, local, old) = sandbox();
+    let new = local.join("TimeFold/data");
+    let custom = local.join("custom");
+    fs::create_dir(&custom).unwrap();
+    let (mut original, db, _) = Storage::start(&old).unwrap();
+    repo::set_setting(&db, "language", "zh-CN").unwrap();
+    let plan = original.plan(&db, Some(custom.clone())).unwrap();
+    original.queue(&db, plan).unwrap();
+    drop(db);
+    drop(Storage::start(&old).unwrap());
+    drop(Storage::start(&new).unwrap());
+    let mut s = conflict(&local, &old);
+    let plan = s.preview_selection(&custom, None).unwrap();
+    s.queue_selection(plan, None).unwrap();
+    let (s, db, _) = Storage::discover(&old, &local).unwrap();
+    assert_eq!(s.record.active.path, custom);
+    assert_eq!(crate::language::read(&db).unwrap(), "zh-CN");
+    drop(db);
+    fs::write(old.join(LOG).join("000000000000.json"), b"stale").unwrap();
+    assert_eq!(
+        Storage::discover(&old, &local)
+            .unwrap()
+            .0
+            .record
+            .active
+            .path,
+        custom
+    );
+    fs::rename(&custom, local.join("detached")).unwrap();
+    assert!(Storage::discover(&old, &local).is_err());
+    assert!(!custom.exists());
+    let mut s = Storage::startup_selection(&old, &local).unwrap();
+    let plan = s.preview_selection(&new, None).unwrap();
+    s.queue_selection(plan, None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            Storage::discover(&old, &local)
+                .unwrap()
+                .0
+                .record
+                .active
+                .path,
+            new
+        );
+    }
+    fs::rename(choice_dir(&new), local.join("detached-control")).unwrap();
+    assert!(Storage::discover(&old, &local).is_err());
+    assert!(!choice_dir(&new).exists());
+}
+
+#[test]
+fn conflict_changed_before_confirmation_and_unsafe_roots_are_read_only() {
+    let (_tmp, local, old, new) = dual();
+    let mut s = conflict(&local, &old);
+    let stale = s.preview_selection(&new, None).unwrap();
+    let db = existing(&new).unwrap();
+    let id = repo::insert_folder(&db, old.to_str().unwrap(), "archive", &Default::default())
+        .unwrap()
+        .id;
+    repo::stop_watching(&db, id).unwrap();
+    drop(db);
+    let before = contents(&local);
+    assert!(s.queue_selection(stale, None).is_err());
+    assert_eq!(contents(&local), before);
+    assert!(s
+        .preview_selection(&new, None)
+        .unwrap_err()
+        .to_string()
+        .contains("watched"));
+    fs::write(new.join(COPYING), b"interrupted").unwrap();
+    assert!(s
+        .preview_selection(&new, None)
+        .unwrap_err()
+        .to_string()
+        .contains("Unfinished"));
+    fs::remove_file(new.join(COPYING)).unwrap();
+    fs::remove_file(new.join(MARKER)).unwrap();
+    assert!(s
+        .preview_selection(&new, None)
+        .unwrap_err()
+        .to_string()
+        .contains("MarkerMissing"));
+    assert!(!choice_dir(&new).exists());
+}
+
+#[test]
+fn conflict_missing_identity_copy_and_wrong_control_records_fail_closed() {
+    let (_tmp, local, old, new) = dual();
+    let mut s = conflict(&local, &old);
+    let stale = s.preview_selection(&new, None).unwrap();
+    repo::set_setting(&existing(&new).unwrap(), "language", "en").unwrap();
+    assert!(s.queue_selection(stale, None).is_err());
+    let original = fs::read(new.join(MARKER)).unwrap();
+    let other = fs::read(old.join(MARKER)).unwrap();
+    for marker in [other, new_id().into_bytes()] {
+        fs::write(new.join(MARKER), marker).unwrap();
+        assert!(s.preview_selection(&new, None).is_err());
+    }
+    fs::write(new.join(MARKER), original).unwrap();
+    fs::write(new.join("db.sqlite-wal"), b"pending").unwrap();
+    let before = contents(&local);
+    let err = s.preview_selection(&new, None).unwrap_err();
+    assert_eq!(select::conflict_error(err), "storageLocked");
+    assert_eq!(contents(&local), before);
+    fs::remove_file(new.join("db.sqlite-wal")).unwrap();
+    let select = s.preview_selection(&new, None).unwrap();
+    s.queue_selection(select, None).unwrap();
+    drop(Storage::discover(&old, &local).unwrap());
+    fs::rename(old.join(LOG), local.join("detached-log")).unwrap();
+    let (active, db, _) = Storage::discover(&old, &local).unwrap();
+    assert_eq!(active.record.active.path, new);
+    assert!(active.preview_selection(&old, Some(&db)).is_err());
+}
+
+#[test]
+fn conflict_untracked_default_does_not_hide_behind_legacy_journal() {
+    let (_tmp, local, old, new) = dual();
+    fs::rename(new.join(LOG), local.join("separate-log")).unwrap();
+    fs::rename(receipts(&new), local.join("separate-receipts")).unwrap();
+    let mut s = conflict(&local, &old);
+    let plan = s.preview_selection(&new, None).unwrap();
+    s.queue_selection(plan, None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            Storage::discover(&old, &local)
+                .unwrap()
+                .0
+                .record
+                .active
+                .path,
+            new
+        );
+    }
+    assert!(!new.join(LOG).exists() && !receipts(&new).exists());
+}

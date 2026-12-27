@@ -1,4 +1,4 @@
-//! The first library directory stays the control location across upgrades. Each committed
+//! An explicit conflict resolution starts a separate journal. Each committed
 //! record is immutable. Only the latest record names the writable library.
 use crate::{db, watcher::ignore, AppError};
 use rusqlite::{Connection, OpenFlags};
@@ -11,6 +11,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod choice;
+use choice::{choice_dir, Origins};
 mod commands;
 mod defaults;
 pub(crate) mod paths;
@@ -164,7 +166,7 @@ impl Plan {
         let active = &storage.record.active;
         if active.path != self.source
             || active.id != self.source_id
-            || storage.history.iter().any(|lib| lib.id == self.id)
+            || storage.libraries().any(|lib| lib.id == self.id)
             || Uuid::parse_str(&self.id)
                 .map(|id| id.to_string())
                 .ok()
@@ -199,8 +201,11 @@ impl Plan {
                 || paths::directory(&self.target)? != self.target
                 || paths::overlaps(&storage.default, &self.target)
                 || storage
-                    .history
+                    .protected_controls()
                     .iter()
+                    .any(|p| paths::overlaps(p, &self.target))
+                || storage
+                    .libraries()
                     .any(|library| paths::overlaps(&library.path, &self.target))
                 || paths::overlaps(&receipts(&storage.default), &self.target)
                 || ignore::is_protected(&self.target)
@@ -242,6 +247,7 @@ fn capacity(bytes: u64, free: u64) -> Result<()> {
 enum Phase {
     Preparing { fresh: bool },
     Ready,
+    Unresolved,
     Selecting(Selection),
     Queued(Plan),
     Copying(Plan),
@@ -261,6 +267,7 @@ pub struct Storage {
     preferred: PathBuf,
     seq: usize,
     history: Vec<Library>,
+    origins: Option<Box<Origins>>,
     incomplete: Vec<String>,
     record: Record,
 }
@@ -313,6 +320,11 @@ impl Storage {
     }
 
     fn read(default: &Path) -> Result<Option<Self>> {
+        Self::read_log(default, false)
+    }
+
+    fn read_log(default: &Path, choice: bool) -> Result<Option<Self>> {
+        let mut origins = None;
         let log = default.join(LOG);
         paths::check_components(&log)?;
         if !log.try_exists()? {
@@ -336,6 +348,35 @@ impl Storage {
                 return fail("Incomplete storage log / 存储记录不完整");
             }
             let next: Record = serde_json::from_slice(&fs::read(path)?)?;
+            if choice && history.is_empty() {
+                // Attempts are not activations. Only a verified target
+                // following its exact confirmed request can start history.
+                match (&next.phase, record.as_ref().map(|r| &r.phase)) {
+                    (Phase::Selecting(plan), None | Some(Phase::Unresolved))
+                        if plan.conflict.is_some()
+                            && plan.recovery
+                            && plan.target == next.active =>
+                    {
+                        origins = plan.conflict.clone();
+                        record = Some(next);
+                        continue;
+                    }
+                    (Phase::Unresolved, Some(Phase::Selecting(_))) => {
+                        record = Some(next);
+                        continue;
+                    }
+                    (Phase::Ready, Some(Phase::Selecting(plan)))
+                        if plan.target == next.active && next.preserve_history =>
+                    {
+                        ()
+                    }
+                    _ => return fail(CHANGED),
+                }
+            } else if matches!(next.phase, Phase::Unresolved)
+                || matches!(&next.phase, Phase::Selecting(plan) if plan.conflict.is_some())
+            {
+                return fail(CHANGED);
+            }
             if let Some(Record {
                 phase: Phase::Copying(plan),
                 active,
@@ -347,7 +388,10 @@ impl Storage {
                 }
             }
             if history.last() != Some(&next.active) {
-                if history.is_empty() && (next.active.path != default || !next.active.default) {
+                if !choice
+                    && history.is_empty()
+                    && (next.active.path != default || !next.active.default)
+                {
                     return fail(CHANGED);
                 }
                 let valid = match &record {
@@ -385,6 +429,7 @@ impl Storage {
             preferred: default.into(),
             seq: entries.len(),
             history,
+            origins,
             incomplete,
             record,
         }))
@@ -418,7 +463,9 @@ impl Storage {
                 self.incomplete.push(plan.id.clone());
             }
         }
-        if self.history.last() != Some(&record.active) {
+        if (!self.resolving() || record.phase == Phase::Ready)
+            && self.history.last() != Some(&record.active)
+        {
             self.history.push(record.active.clone());
         }
         self.record = record;
@@ -435,6 +482,10 @@ impl Storage {
         paths::check_components(&cas)?;
         paths::check_components(&db_path)?;
         paths::check_components(&default.join(MARKER))?;
+        paths::check_components(&default.join(COPYING))?;
+        if default.join(COPYING).try_exists()? {
+            return fail("Unfinished migration / 迁移尚未完成");
+        }
         if default.join(MARKER).try_exists()? {
             return fail("Missing storage log / 存储记录丢失");
         }
@@ -465,6 +516,7 @@ impl Storage {
             default,
             seq: 0,
             history: vec![],
+            origins: None,
             incomplete: vec![],
             record: Record {
                 active,
@@ -580,7 +632,9 @@ impl Storage {
     // Once copying begins, a crash must not retry into a partial directory.
     fn resume(&mut self, mut conn: Connection) -> Result<(Connection, Option<Notice>)> {
         let plan = match self.record.phase.clone() {
-            Phase::Preparing { .. } | Phase::Selecting(_) => return fail(CHANGED),
+            Phase::Preparing { .. } | Phase::Unresolved | Phase::Selecting(_) => {
+                return fail(CHANGED)
+            }
             Phase::Ready => return Ok((conn, None)),
             Phase::Copying(plan) => {
                 self.phase(Phase::Ready)?;
@@ -613,7 +667,7 @@ impl Storage {
         }
     }
 
-    #[cfg(any(not(windows), test))]
+    #[cfg(test)]
     pub(crate) fn start(default: &Path) -> Result<(Self, Connection, Option<Notice>)> {
         Self::start_at(default, default)
     }
@@ -639,6 +693,10 @@ impl Storage {
             }
             storage.finish_setup(fresh)?;
         }
+        Self::open_recorded(storage)
+    }
+
+    fn open_recorded(mut storage: Self) -> Result<(Self, Connection, Option<Notice>)> {
         storage.check_receipts()?;
         if let Phase::Selecting(plan) = storage.record.phase.clone() {
             return storage.resume_selection(plan);

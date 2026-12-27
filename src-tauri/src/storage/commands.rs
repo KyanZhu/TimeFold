@@ -96,7 +96,11 @@ fn open_directory(path: &Path) -> Response<()> {
 
 #[cfg(not(windows))]
 fn open_directory(path: &Path) -> Response<()> {
-    let command = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let command = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     let status = std::process::Command::new(command)
         .arg(path)
         .status()
@@ -149,19 +153,11 @@ fn selection_storage<T>(
     if !matches!(app.state::<Startup>().0.get(), Some(Err(_))) {
         return Err(CHANGED.to_owned());
     }
-    let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
-        .ok_or(CHANGED)?;
-    let legacy = dirs.data_local_dir();
-    #[cfg(windows)]
-    let (control, preferred) = Storage::locations(
-        legacy,
-        directories::BaseDirs::new()
-            .ok_or(CHANGED)?
-            .data_local_dir(),
-    )?;
-    #[cfg(not(windows))]
-    let (control, preferred) = (legacy.to_owned(), legacy.to_owned());
-    let mut storage = Storage::recovery(&control, &preferred)?;
+    let (legacy, local) = storage_roots()?;
+    let mut storage = Storage::startup_selection(&legacy, &local)?;
+    if storage.resolving() {
+        return action(&mut storage, None).map_err(select::conflict_error);
+    }
     action(&mut storage, None).map_err(String::from)
 }
 
@@ -221,19 +217,17 @@ pub fn launch(app: AppHandle) {
     });
 }
 
-fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
-    // This identity predates TimeFold. Changing it would hide existing libraries.
-    let dirs = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
+fn storage_roots() -> Response<(PathBuf, PathBuf)> {
+    // Read the original application identity for compatibility only.
+    let legacy = directories::ProjectDirs::from("com", "zfiletimemachine", "ZFileTimeMachine")
         .ok_or(CHANGED)?;
-    let default = dirs.data_local_dir();
-    #[cfg(windows)]
-    let (storage, conn, notice) = {
-        let base = directories::BaseDirs::new().ok_or(CHANGED)?;
-        Storage::discover(default, base.data_local_dir()).map_err(String::from)?
-    };
-    #[cfg(not(windows))]
-    let (storage, conn, notice) =
-        Storage::start(default).map_err(|e| format!("{} — {e}", default.display()))?;
+    let base = directories::BaseDirs::new().ok_or(CHANGED)?;
+    Ok((legacy.data_local_dir().into(), base.data_local_dir().into()))
+}
+
+fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
+    let (legacy, local) = storage_roots()?;
+    let (storage, conn, notice) = Storage::discover(&legacy, &local).map_err(String::from)?;
     let library = start_monitoring(app, storage, conn, notice.as_ref())?;
     let app = app.clone();
     std::thread::spawn(move || {
@@ -264,7 +258,10 @@ fn start_monitoring<R: tauri::Runtime>(
     notice: Option<&Notice>,
 ) -> Response<Library> {
     ignore::protect_path(&receipts(&storage.default));
-    for lib in &storage.history {
+    for path in storage.protected_controls() {
+        ignore::protect_path(&path);
+    }
+    for lib in storage.libraries() {
         ignore::protect_path(&lib.path);
     }
     let library = storage.record.active.clone();

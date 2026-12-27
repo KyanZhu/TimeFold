@@ -54,6 +54,11 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     assert.match(fatal, language === 'zh-CN' ? /监控尚未启动/ : /Monitoring has not started/);
     assert.match(fatal, /missing db/);
     assert.match(fatal, language === 'zh-CN' ? /选择已有数据库/ : /Select existing database/);
+    const choice = render({ failure: 'storageConflict:storageLocked' });
+    assert.equal(choice.split(language === 'zh-CN' ? '检测到多个备份位置' : 'conflicting backup locations').length, 2);
+    assert.match(choice, language === 'zh-CN' ? /数据库被占用/ : /database is busy/);
+    assert.doesNotMatch(choice, /storageConflict|storageLocked|ZFileTimeMachine|original path is offline|原路径离线/);
+    assert.doesNotMatch(choice, language === 'zh-CN' ? /conflicting backup/i : /备份/);
     const selected = render({ notice: { ...plan, selection: true, error: null } });
     assert.match(selected, language === 'zh-CN' ? /监控已全部暂停/ : /All watches are paused/);
     assert.ok(selected.includes('历史 {0} &amp; data'));

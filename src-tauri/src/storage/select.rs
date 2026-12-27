@@ -14,7 +14,9 @@ const REPLACED: &str =
 pub struct Selection {
     pub(super) source: Library,
     pub(super) target: Library,
-    recovery: bool,
+    pub(super) recovery: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conflict: Option<Box<Origins>>,
     identity: Vec<String>,
     digest: String,
     folders: usize,
@@ -76,6 +78,38 @@ fn closed(root: &Path) -> Result<fs::File> {
     Ok(guard)
 }
 
+// Conflict UI uses stable message keys, without disclosing paths or
+// displaying the bilingual diagnostic twice on the startup screen.
+pub(super) fn conflict_error(error: AppError) -> String {
+    let text = error.to_string();
+    let key = if text.starts_with("storage") {
+        return text;
+    } else if text.starts_with(BUSY) {
+        "storageLocked"
+    } else if text.starts_with("Unfinished migration") {
+        "storageOperationPending"
+    } else if text.starts_with("Overlaps")
+        || text.starts_with("Storage and watched")
+        || text.starts_with(CONFLICT)
+        || text.starts_with("Link")
+        || text.starts_with("Hard link")
+    {
+        "storageOverlap"
+    } else if text.starts_with(FORMAT) {
+        "storageIncompatible"
+    } else if text.starts_with(ROOT)
+        || text.starts_with("Local drive unavailable")
+        || matches!(error, AppError::Io(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        "storageRootMissing"
+    } else if text.starts_with(REPLACED) || text.starts_with(CHANGED) {
+        "storageSelectionChanged"
+    } else {
+        "storageVerificationFailed"
+    };
+    key.into()
+}
+
 impl Storage {
     // Only offer the startup escape hatch for an offline active library with
     // an intact journal and receipts. Never bootstrap during recovery.
@@ -83,6 +117,11 @@ impl Storage {
         let control = paths::directory(control)?;
         let mut storage = Self::read(&control)?.ok_or_else(|| AppError::Other(CHANGED.into()))?;
         storage.preferred = preferred.to_owned();
+        storage.for_recovery()
+    }
+
+    pub(super) fn for_recovery(self) -> Result<Self> {
+        let storage = self;
         storage.receipts_match(false)?;
         if storage.record.phase != Phase::Ready || !storage.offline()? {
             return fail(
@@ -97,18 +136,23 @@ impl Storage {
     }
 
     fn candidate(&self, root: &Path, source: Option<&Connection>) -> Result<Library> {
-        let known = self.history.iter().find(|lib| lib.path == root);
+        let known = self.libraries().find(|lib| lib.path == root);
+        let generation = self.original_generation(root);
+        let resolving = self.resolving();
         if root.parent().is_none()
-            || paths::overlaps(root, &self.record.active.path)
+            || (!resolving && paths::overlaps(root, &self.record.active.path))
+            || self
+                .protected_controls()
+                .iter()
+                .any(|p| (p != root || generation.is_none()) && paths::overlaps(root, p))
             || paths::overlaps(root, &receipts(&self.default))
             || self
-                .history
-                .iter()
+                .libraries()
                 .any(|lib| lib.path != root && paths::overlaps(&lib.path, root))
-            || (known.is_none()
+            || ((resolving || known.is_none())
                 && (ignore::is_protected(root)
                     || !ignore::protected_prefixes_in(root).is_empty()
-                    || paths::overlaps(root, &self.preferred)))
+                    || (generation.is_none() && paths::overlaps(root, &self.preferred))))
         {
             return fail(CONFLICT);
         }
@@ -116,33 +160,53 @@ impl Storage {
         if root.join(COPYING).try_exists()? {
             return fail("Unfinished migration / 迁移尚未完成");
         }
-        if root != self.default && root.join(LOG).try_exists()? {
+        if let Some(seq) = generation.filter(|n| *n > 0) {
+            let saved = Self::read(root)?.ok_or_else(|| AppError::Other(CHANGED.into()))?;
+            saved.receipts_match(false)?;
+            if saved.seq != seq
+                || saved.record.phase != Phase::Ready
+                || known != saved.history.first()
+            {
+                return fail(CONFLICT);
+            }
+        } else if root != self.default
+            && (root.join(LOG).try_exists()? || receipts(root).try_exists()?)
+        {
             return fail("Another installation controls this library / 此库含有另一套存储控制记录");
         }
         if let Some(conn) = source {
             self.record.active.check_source()?;
             paths::check_watches(conn, root, paths::LibraryUse::NewDestination)?;
-        } else if !self.offline()? {
+        } else if !resolving && !self.offline()? {
             return fail(CHANGED);
         }
         for name in ["db.sqlite", MARKER] {
             let path = root.join(name);
             paths::check_components(&path)?;
             if !path.try_exists()? || !paths::plain(&path)?.is_file() {
-                return fail(ROOT);
+                return fail(if name == MARKER && resolving {
+                    "storageMarkerMissing"
+                } else {
+                    ROOT
+                });
             }
         }
         let id = fs::read_to_string(root.join(MARKER))?;
         if Uuid::parse_str(&id).map(|v| v.to_string()).ok().as_ref() != Some(&id) {
             return fail(FORMAT);
         }
-        if self.incomplete.contains(&id) {
+        if self.incomplete.contains(&id)
+            || self
+                .origins
+                .as_ref()
+                .is_some_and(|o| o.incomplete.contains(&id))
+        {
             return fail("Unfinished migration / 迁移尚未完成");
         }
-        if known.is_some_and(|lib| lib.id != id) {
+        if self.libraries().any(|lib| lib.path == root && lib.id != id) {
             return fail(CONFLICT);
         }
-        for lib in &self.history {
+        for lib in self.libraries() {
             if lib.id == id && lib.path != root && lib.path.try_exists()? {
                 return fail(CONFLICT);
             }
@@ -150,7 +214,7 @@ impl Storage {
         Ok(Library {
             path: root.to_owned(),
             id,
-            default: known.is_some_and(|lib| lib.default),
+            default: known.is_some_and(|lib| lib.default) || root == self.preferred,
         })
     }
 
@@ -182,7 +246,10 @@ impl Storage {
             }
             paths::check_watch_path(path, root)?;
             paths::check_watch_path(path, &receipts(&self.default))?;
-            for lib in &self.history {
+            for control in self.protected_controls() {
+                paths::check_watch_path(path, &control)?;
+            }
+            for lib in self.libraries() {
                 paths::check_watch_path(path, &lib.path)?;
             }
             if path.exists() {
@@ -193,7 +260,8 @@ impl Storage {
         transfer::verify_existing(conn, root)?;
         let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
         Ok(Selection {
-            source: self.record.active.clone(),
+            source: if self.resolving() { target.clone() } else { self.record.active.clone() },
+            conflict: self.origins.as_ref().filter(|_| self.resolving()).cloned(),
             recovery,
             identity: identity(root)?,
             digest,
@@ -234,6 +302,9 @@ impl Storage {
         root: &Path,
         source: Option<&Connection>,
     ) -> Result<Selection> {
+        if self.resolving() && self.record.phase == Phase::Unresolved && source.is_none() {
+            return self.preview_closed(root, None);
+        }
         if self.record.phase != Phase::Ready {
             return fail("Pending storage operation / 存储操作尚未完成");
         }
@@ -254,10 +325,17 @@ impl Storage {
         if self.preview_selection(&plan.target.path, source)? != plan {
             return fail(REPLACED);
         }
+        if self.resolving() {
+            return self.queue_choice(plan);
+        }
         self.phase(Phase::Selecting(plan))
     }
 
-    fn activate(&self, plan: &Selection, source: Option<&Connection>) -> Result<Connection> {
+    pub(super) fn activate(
+        &self,
+        plan: &Selection,
+        source: Option<&Connection>,
+    ) -> Result<Connection> {
         let root = &plan.target.path;
         if self.preview_closed(root, source)? != *plan {
             return fail(REPLACED);
