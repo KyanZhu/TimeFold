@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+use super::rewind::protect_current;
 use crate::db::repo;
 use crate::error::AppError;
 use crate::events::{emit_recover_progress, RecoverProgress};
@@ -135,7 +136,7 @@ pub async fn bulk_recover(
 
 pub(crate) fn run_bulk_recover(
     args: BulkRecoverArgs,
-    app: &AppHandle,
+    app: &AppHandle<impl tauri::Runtime>,
     db: &std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>,
     cas: &std::sync::Arc<crate::store::cas::CasStore>,
 ) -> Result<BulkRecoverResult, AppError> {
@@ -157,11 +158,7 @@ pub(crate) fn run_bulk_recover(
         if !dest_path.exists() {
             return Err(AppError::Other(format!("destination does not exist: {dest}")));
         }
-        let probe = dest_path.join(".zftm_probe");
-        std::fs::write(&probe, b"").map_err(|e| {
-            AppError::Other(format!("destination not writable: {e}"))
-        })?;
-        let _ = std::fs::remove_file(&probe);
+        check_writable(dest_path, "destination")?;
     } else {
 
         if !folder_path.exists() {
@@ -169,11 +166,7 @@ pub(crate) fn run_bulk_recover(
                 "watched folder no longer exists: {}", folder_path.display()
             )));
         }
-        let probe = folder_path.join(".zftm_probe");
-        std::fs::write(&probe, b"").map_err(|e| {
-            AppError::Other(format!("watched folder not writable: {e}"))
-        })?;
-        let _ = std::fs::remove_file(&probe);
+        check_writable(&folder_path, "watched folder")?;
     }
 
     let files = {
@@ -258,28 +251,27 @@ pub(crate) fn run_bulk_recover(
             }
         };
 
-        let content = match cas.get(&snap.content_hash) {
+        let mut preview = |size_bytes, skip_reason| {
+            if let Some(ref mut items) = preview_items {
+                items.push(PreviewItem {
+                    rel_path: file.rel_path.clone(),
+                    snapshot_at: Some(snap.created_at),
+                    snapshot_source: Some(snap.source.clone()),
+                    size_bytes,
+                    skip_reason,
+                });
+            }
+        };
+        let content = match cas.get_verified(&snap.content_hash) {
             Ok(b) => b,
             Err(e) => {
                 let reason = format!("cas read: {e}");
                 failed.push(RecoverFailure { rel_path: file.rel_path.clone(), error: reason.clone() });
-                if let Some(ref mut pv) = preview_items {
-                    pv.push(PreviewItem { rel_path: file.rel_path.clone(), snapshot_at: Some(snap.created_at), snapshot_source: Some(snap.source.clone()), size_bytes: None, skip_reason: Some(reason) });
-                }
+                preview(None, Some(reason));
                 continue;
             }
         };
 
-
-        if dry_run {
-            succeeded += 1;
-            bytes_written += content.len() as u64;
-            if let Some(ref mut pv) = preview_items {
-                pv.push(PreviewItem { rel_path: file.rel_path.clone(), snapshot_at: Some(snap.created_at), snapshot_source: Some(snap.source.clone()), size_bytes: Some(content.len() as u64), skip_reason: None });
-            }
-            throttled_emit(app, &mut last_emit, i, total, args.folder_id, &file.rel_path);
-            continue;
-        }
 
         let target = match args.mode {
             RecoverMode::Export => {
@@ -288,6 +280,7 @@ pub(crate) fn run_bulk_recover(
 
                 if args.conflict_policy == Some(ConflictPolicy::Skip) && t.exists() {
                     skipped += 1;
+                    preview(None, Some("destination already exists".into()));
                     throttled_emit(app, &mut last_emit, i, total, args.folder_id, &file.rel_path);
                     continue;
                 }
@@ -297,21 +290,25 @@ pub(crate) fn run_bulk_recover(
         };
 
 
-        if args.mode == RecoverMode::Restore && target.exists() {
-            match supervisor::snapshot_file(
-                args.folder_id, &target, &file.rel_path, &folder_config,
-                db, cas, app, false, "pre-rewind",
-            ) {
-                Ok(Some(s)) => pre_rewind_ids.push(s.id),
+        if args.mode == RecoverMode::Restore {
+            match protect_current(file, &target, &folder_config, db, cas, app, dry_run) {
+                Ok(Some(id)) => pre_rewind_ids.push(id),
                 Ok(None) => {}
                 Err(e) => {
-                    failed.push(RecoverFailure {
-                        rel_path: file.rel_path.clone(),
-                        error: format!("pre-rewind failed — skipped to protect data: {e}"),
-                    });
+                    let reason = format!("pre-rewind failed — skipped to protect data: {e}");
+                    failed.push(RecoverFailure { rel_path: file.rel_path.clone(), error: reason.clone() });
+                    preview(None, Some(reason));
                     continue;
                 }
             }
+        }
+
+        if dry_run {
+            succeeded += 1;
+            bytes_written += content.len() as u64;
+            preview(Some(content.len() as u64), None);
+            throttled_emit(app, &mut last_emit, i, total, args.folder_id, &file.rel_path);
+            continue;
         }
 
         match util_fs::atomic_write(&target, &content, &snap.content_hash) {
@@ -387,6 +384,20 @@ pub(crate) fn run_bulk_recover(
 }
 
 
+fn check_writable(dir: &Path, label: &str) -> Result<(), AppError> {
+    let probe = dir.join(".zftm_probe");
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(probe);
+            Ok(())
+        }
+        // Never truncate or remove an existing file to check permissions.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(AppError::Other(format!("{label} not writable: {e}"))),
+    }
+}
+
 fn resolve_snapshot_point(
     conn: &std::sync::MutexGuard<rusqlite::Connection>,
     file_id: i64,
@@ -411,7 +422,7 @@ fn resolve_snapshot_point(
     }
 }
 
-fn throttled_emit(app: &AppHandle, last: &mut Instant, i: usize, total: u32, folder_id: i64, path: &str) {
+fn throttled_emit(app: &AppHandle<impl tauri::Runtime>, last: &mut Instant, i: usize, total: u32, folder_id: i64, path: &str) {
     if last.elapsed() >= Duration::from_millis(100) || (i + 1) % 20 == 0 {
         emit_recover_progress(app, RecoverProgress {
             folder_id,

@@ -7,3 +7,6 @@ pub mod recover;
 pub mod rewind;
 pub mod settings;
 pub mod snapshots;
+
+#[cfg(test)]
+mod restore_tests;

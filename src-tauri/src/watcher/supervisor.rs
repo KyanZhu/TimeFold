@@ -325,6 +325,15 @@ pub fn snapshot_file<R: Runtime>(
     snapshot_file_inner(folder_id, abs_path, rel_path, config, db, cas, app, check_rename, source, false)
 }
 
+pub(crate) fn size_skip_reason(config: &FolderConfig, is_binary: bool, file_size: u64) -> Option<String> {
+    let (kind, max_mb) = if is_binary {
+        ("binary", config.binary_max_mb)
+    } else {
+        ("text", config.skip_files_larger_than_mb?)
+    };
+    (file_size > max_mb * 1024 * 1024).then(|| format!("{kind} file exceeds {max_mb}MB cap"))
+}
+
 fn snapshot_file_inner<R: Runtime>(
     folder_id: i64,
     abs_path: &std::path::Path,
@@ -352,32 +361,15 @@ fn snapshot_file_inner<R: Runtime>(
 
     let is_binary = binary::is_binary_file(abs_path).unwrap_or(false);
 
-    if is_binary {
-        let max_bytes = config.binary_max_mb * 1024 * 1024;
-        if file_size > max_bytes {
-            if !silent {
-                emit_snapshot_skipped(app, SnapshotSkipped {
-                    folder_id,
-                    rel_path: rel_path.to_string(),
-                    reason: format!("binary file exceeds {}MB cap", config.binary_max_mb),
-                });
-            }
-            return Ok(None);
+    if let Some(reason) = size_skip_reason(config, is_binary, file_size) {
+        if !silent {
+            emit_snapshot_skipped(app, SnapshotSkipped {
+                folder_id,
+                rel_path: rel_path.to_string(),
+                reason,
+            });
         }
-    }
-
-
-    if let Some(max_mb) = config.skip_files_larger_than_mb {
-        if !is_binary && file_size > max_mb * 1024 * 1024 {
-            if !silent {
-                emit_snapshot_skipped(app, SnapshotSkipped {
-                    folder_id,
-                    rel_path: rel_path.to_string(),
-                    reason: format!("text file exceeds {max_mb}MB cap"),
-                });
-            }
-            return Ok(None);
-        }
+        return Ok(None);
     }
 
     let data = std::fs::read(abs_path)?;
@@ -451,6 +443,11 @@ fn snapshot_file_inner<R: Runtime>(
 
     let compress = config.compression_enabled.unwrap_or(false);
     cas.put_with_compression(&data, compress)?;
+    if source == "pre-rewind" {
+        // A deduplicated put may have reused a corrupt object. Check it before
+        // recording a backup or pruning any of the file's existing history.
+        cas.get_verified(&hash)?;
+    }
 
     let file = repo::upsert_file(&conn, folder_id, rel_path, is_binary, Some(&hash), last_modified)?;
 

@@ -52,6 +52,20 @@ impl CasStore {
         std::fs::read(self.blob_path(hash)).map_err(AppError::Io)
     }
 
+    pub fn get_verified(&self, hash: &str) -> Result<Vec<u8>, AppError> {
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(AppError::Other("invalid snapshot hash".into()));
+        }
+        let content = self.get(hash)?;
+        let actual = hex::encode(Sha256::digest(&content));
+        if actual != hash {
+            return Err(AppError::Other(format!(
+                "snapshot hash mismatch: expected {hash}, got {actual}"
+            )));
+        }
+        Ok(content)
+    }
+
     pub fn remove(&self, hash: &str) -> Result<(), AppError> {
         let path = self.blob_path(hash);
         if path.exists() {

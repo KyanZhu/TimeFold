@@ -4,8 +4,11 @@ use rusqlite::Connection;
 use crate::store::cas::CasStore;
 use tauri::{AppHandle, Emitter, State};
 use serde::{Deserialize, Serialize};
+use crate::config::FolderConfig;
 use crate::db::repo;
 use crate::diff::{self, DiffResult};
+use crate::error::AppError;
+use crate::snapshot::{binary, hasher};
 use crate::util::fs as util_fs;
 use crate::watcher::supervisor;
 use crate::AppState;
@@ -33,7 +36,7 @@ pub fn preview_diff(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "File record not found".to_string())?;
 
-    let snapshot_data = state.cas.get(&snapshot.content_hash).map_err(|e| e.to_string())?;
+    let snapshot_data = state.cas.get_verified(&snapshot.content_hash)?;
 
     let compare_data: Vec<u8> = if against_current {
         let folder = repo::get_folder(&conn, file.folder_id)
@@ -47,7 +50,7 @@ pub fn preview_diff(
             .map_err(|e| e.to_string())?;
         let pos = snapshots.iter().position(|s| s.id == snapshot_id);
         match pos.and_then(|i| snapshots.get(i + 1)) {
-            Some(prev) => state.cas.get(&prev.content_hash).unwrap_or_default(),
+            Some(prev) => state.cas.get_verified(&prev.content_hash)?,
             None => vec![],
         }
     };
@@ -57,6 +60,64 @@ pub fn preview_diff(
 }
 
 
+pub(super) fn protect_current(
+    file: &repo::FileEntry,
+    path: &Path,
+    config: &FolderConfig,
+    db: &Arc<Mutex<Connection>>,
+    cas: &Arc<CasStore>,
+    app: &AppHandle<impl tauri::Runtime>,
+    dry_run: bool,
+) -> Result<Option<i64>, AppError> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+
+    let created = if dry_run {
+        None
+    } else {
+        supervisor::snapshot_file(
+            file.folder_id, path, &file.rel_path, config, db, cas, app, false, "pre-rewind",
+        )?
+    };
+
+    // Recheck the on-disk bytes after snapshotting. A skip may mean either
+    // deduplication or a size limit, and retention can remove a new snapshot.
+    let hash = hasher::hash_file(path)?;
+    if let Some(snapshot) = created {
+        if snapshot.file_id != file.id || snapshot.content_hash != hash {
+            return Err(AppError::Other("file changed while creating backup".into()));
+        }
+        let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
+        if !repo::get_snapshot(&conn, snapshot.id)?
+            .is_some_and(|s| s.file_id == file.id && s.content_hash == hash)
+        {
+            return Err(AppError::Other("backup snapshot was not retained".into()));
+        }
+        return Ok(Some(snapshot.id));
+    }
+
+    let size_skip = supervisor::size_skip_reason(config, binary::is_binary_file(path)?, path.metadata()?.len());
+    if dry_run && size_skip.is_none() && file.current_hash.as_deref() != Some(hash.as_str()) {
+        // A new backup is needed. Check any object the CAS would reuse.
+        if cas.exists(&hash) {
+            cas.get_verified(&hash)?;
+        }
+        return Ok(None);
+    }
+    let backup_id = {
+        let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
+        repo::snapshot_id_for_hash(&conn, file.id, &hash)?
+    };
+    let Some(id) = backup_id else {
+        let reason = size_skip.unwrap_or_else(|| "no matching snapshot".into());
+        return Err(AppError::Other(format!("no backup for the current file: {reason}")));
+    };
+    cas.get_verified(&hash)
+        .map_err(|e| AppError::Other(format!("cannot verify backup snapshot {id}: {e}")))?;
+    Ok(None)
+}
+
 pub fn write_snapshot_to_disk(
     db: &Arc<Mutex<Connection>>,
     cas: &CasStore,
@@ -64,8 +125,18 @@ pub fn write_snapshot_to_disk(
     abs_path: &Path,
     snapshot_hash: &str,
 ) -> Result<(), String> {
-    let content = cas.get(snapshot_hash).map_err(|e| e.to_string())?;
-    util_fs::atomic_write(abs_path, &content, snapshot_hash).map_err(|e| e.to_string())?;
+    let content = cas.get_verified(snapshot_hash)?;
+    write_verified(db, file_id, abs_path, snapshot_hash, &content)
+}
+
+fn write_verified(
+    db: &Arc<Mutex<Connection>>,
+    file_id: i64,
+    abs_path: &Path,
+    snapshot_hash: &str,
+    content: &[u8],
+) -> Result<(), String> {
+    util_fs::atomic_write(abs_path, content, snapshot_hash)?;
 
     let conn = db.lock().map_err(|_| "db lock poisoned")?;
     repo::mark_file_restored(&conn, file_id, snapshot_hash, util_fs::mtime_millis(abs_path))
@@ -73,13 +144,13 @@ pub fn write_snapshot_to_disk(
 }
 
 #[tauri::command]
-pub async fn rewind_to(
+pub async fn rewind_to<R: tauri::Runtime>(
     snapshot_id: i64,
     auto_save_current: bool,
-    app: AppHandle,
+    app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<RewindResult, String> {
-    let (abs_path, rel_path, snapshot_hash, config, folder_id, file_id) = {
+    let (abs_path, file, snapshot_hash, config) = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
 
         let snapshot = repo::get_snapshot(&conn, snapshot_id)
@@ -95,7 +166,7 @@ pub async fn rewind_to(
             .ok_or_else(|| "Folder not found".to_string())?;
 
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
-        (abs, file.rel_path.clone(), snapshot.content_hash.clone(), folder.config, file.folder_id, file.id)
+        (abs, file, snapshot.content_hash, folder.config)
     };
 
     let db = state.db_arc();
@@ -103,24 +174,20 @@ pub async fn rewind_to(
 
     tokio::task::spawn_blocking(move || -> Result<RewindResult, String> {
 
-        let pre_rewind_snapshot_id = if auto_save_current && abs_path.exists() {
-            match supervisor::snapshot_file(
-                folder_id, &abs_path, &rel_path, &config, &db, &cas, &app,
-                false, "pre-rewind",
-            ) {
-                Ok(Some(snap)) => Some(snap.id),
-                _ => None,
-            }
+        let content = cas.get_verified(&snapshot_hash)?;
+        let pre_rewind_snapshot_id = if auto_save_current {
+            protect_current(&file, &abs_path, &config, &db, &cas, &app, false)
+                .map_err(|e| format!("pre-rewind failed — skipped to protect data: {e}"))?
         } else {
             None
         };
 
 
-        write_snapshot_to_disk(&db, &cas, file_id, &abs_path, &snapshot_hash)?;
+        write_verified(&db, file.id, &abs_path, &snapshot_hash, &content)?;
         let _ = app.emit("file:restored", serde_json::json!({
-            "folderId": folder_id,
-            "fileId": file_id,
-            "relPath": rel_path,
+            "folderId": file.folder_id,
+            "fileId": file.id,
+            "relPath": file.rel_path,
         }));
 
         Ok(RewindResult {

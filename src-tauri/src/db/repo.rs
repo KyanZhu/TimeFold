@@ -518,6 +518,16 @@ pub fn get_snapshot(conn: &Connection, id: i64) -> Result<Option<Snapshot>, AppE
     .map_err(AppError::Database)
 }
 
+pub fn snapshot_id_for_hash(conn: &Connection, file_id: i64, hash: &str) -> Result<Option<i64>, AppError> {
+    conn.query_row(
+        "SELECT id FROM snapshots WHERE file_id = ?1 AND content_hash = ?2 ORDER BY id DESC LIMIT 1",
+        params![file_id, hash],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(AppError::Database)
+}
+
 pub fn get_latest_snapshot(conn: &Connection, file_id: i64) -> Result<Option<Snapshot>, AppError> {
     conn.query_row(
         "SELECT id, file_id, content_hash, size_bytes, delta_bytes, source, created_at, note
