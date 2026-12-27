@@ -27,6 +27,7 @@ export interface FilePoint {
   kind: 'added' | 'modified' | 'unchanged';
 }
 export interface Timeline {
+  initial?: { pointId: number | null; fileIds: number[] };
   points: FolderPoint[];
   files: FilePoint[];
   unavailable: number;

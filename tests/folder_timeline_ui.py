@@ -6,7 +6,7 @@ from os import getenv
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
 
-DIST = Path(__file__).resolve().parents[1] / "dist"
+DIST = Path(getenv("ZFTM_UI_DIST", Path(__file__).resolve().parents[1] / "dist"))
 MOCK = r"""
 localStorage.setItem('zftm:onboarding:seen', '1');
 window.calls = [];

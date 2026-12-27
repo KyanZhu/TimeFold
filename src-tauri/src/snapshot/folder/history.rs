@@ -15,6 +15,75 @@ pub(super) struct FilePoint {
     note: Option<String>,
     pub(super) available: bool,
     pub(super) kind: &'static str,
+    #[serde(skip)]
+    hash: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Initial {
+    pub(super) point_id: Option<i64>,
+    pub(super) file_ids: Vec<i64>,
+}
+
+// Test2 recorded "initial" for both first adds and re-adds, and also for
+// watcher restarts. Bound file membership by the first completed enumeration.
+// The watcher may seal after that event. In that case require matching saved
+// content, never a time window or just a first observation of a path.
+pub(super) fn initial(
+    db: &Connection,
+    folder_id: i64,
+    created: i64,
+    files: &[FilePoint],
+    legacy: Option<(&Point, &Tree)>,
+) -> Result<Initial, AppError> {
+    let completed: Option<(i64, Option<String>)> = db
+        .query_row(
+            "SELECT timestamp,reason FROM activity_log WHERE folder_id=? AND action='scan_complete'
+             AND timestamp>=? ORDER BY id LIMIT 1",
+            params![folder_id, created],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let end = completed.as_ref().map(|(at, _)| *at);
+    let mut batch = Initial::default();
+    let mut matched = BTreeSet::new();
+    let mut unconfirmed = Vec::new();
+    for file in files {
+        if file.source == "first-scan" {
+            batch.file_ids.push(file.id);
+        } else if file.source == "initial"
+            && file.created_at >= created
+            && end.is_none_or(|at| file.created_at <= at)
+        {
+            let in_tree = legacy.is_some_and(|(_, tree)| {
+                tree.entries.get(&file.path).and_then(|e| e.hash.as_ref()) == Some(&file.hash)
+            });
+            if in_tree {
+                matched.insert(&file.path);
+            }
+            if end.is_some() {
+                batch.file_ids.push(file.id);
+            } else if in_tree {
+                unconfirmed.push(file.id);
+            }
+        }
+    }
+    if let Some((point, tree)) = legacy {
+        // A later startup can be the oldest surviving point after retention.
+        // One shared file does not establish that it was the original scan.
+        let count = tree.entries.values().filter(|e| e.hash.is_some()).count();
+        let empty_scan = completed
+            .as_ref()
+            .and_then(|(_, reason)| reason.as_deref())
+            .is_some_and(|reason| reason.split_whitespace().any(|v| v == "total=0"));
+        let same_files = matched.len() == count && (count > 0 || empty_scan);
+        if same_files || end.is_some_and(|at| point.created_at <= at) {
+            batch.point_id = Some(point.id);
+            batch.file_ids.extend(unconfirmed);
+        }
+    }
+    Ok(batch)
 }
 
 pub(super) fn files(
@@ -77,6 +146,7 @@ pub(super) fn files(
                 Some(old) if old == hash => "unchanged",
                 _ => "modified",
             },
+            hash,
         })
     })?;
     Ok(points.collect::<Result<_, _>>()?)

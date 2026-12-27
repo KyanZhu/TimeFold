@@ -1,0 +1,88 @@
+.history-track {
+  width: 62px;
+}
+.history-track input {
+  position: absolute;
+  inset: 0 20px;
+  width: 22px;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  writing-mode: vertical-lr;
+  background: linear-gradient(hsl(var(--foreground) / .16) 0 0) center / 2px calc(100% - 24px) no-repeat;
+  border-radius: 12px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.history-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 24px;
+  border-radius: 8px;
+  background: hsl(var(--primary));
+  border: 2px solid hsl(var(--card));
+  box-shadow: 0 0 0 1px hsl(var(--primary) / .5);
+}
+.history-track input:is(:hover, :focus-visible, :active)::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px hsl(var(--primary) / .18);
+  width: 13px;
+}
+.history-track input:disabled {
+  cursor: default;
+  opacity: .6;
+}
+.history-track input:disabled::-webkit-slider-thumb {
+  opacity: 0;
+}
+.history-track [data-mark] {
+  position: absolute;
+  transform: translateY(-50%);
+  height: 24px;
+  width: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.history-track [data-mark]::before {
+  content: "";
+  position: absolute;
+  height: 1px;
+  width: 10px;
+  background: hsl(var(--foreground) / .16);
+  pointer-events: none;
+}
+.history-track .history-date::before { left: 16px; }
+.history-track .history-point::before { right: 16px; }
+.history-track [data-mark] span {
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  min-width: 17px;
+  height: 17px;
+  padding-inline: 1px;
+  border-radius: 5px;
+  background: hsl(var(--primary) / .14);
+  color: hsl(var(--primary));
+}
+.history-track .history-date { left: 0; }
+.history-track .history-point { right: 0; }
+.history-track .history-date span {
+  border-radius: 50%;
+  color: hsl(var(--caution));
+  background: hsl(var(--caution) / .15);
+}
+.history-track [data-mark] span:empty {
+  min-width: 9px;
+  height: 9px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.history-track .history-date span:empty {
+  border: 2px solid;
+  background: hsl(var(--card));
+  border-radius: 50%;
+}
+.history-track [data-mark]:is(:hover, :focus-visible, [aria-expanded=true]) {
+  background: hsl(var(--foreground) / .08);
+}

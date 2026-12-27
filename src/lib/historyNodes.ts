@@ -1,6 +1,6 @@
 import type { Change, FilePoint, FolderPoint, Timeline } from './folderTimeline';
 
-export type HistoryNode = { key: string; day: string } & (
+export type HistoryNode = { key: string; day: string; batch?: FilePoint[] } & (
   | { scope: 'file'; record: FilePoint }
   | { scope: 'folder'; record: FolderPoint }
 );
@@ -22,13 +22,45 @@ export function historyNodes(data?: Timeline): HistoryNode[] {
     (a.scope === b.scope ? b.record.id - a.record.id : a.scope === 'folder' ? -1 : 1));
 }
 
-export function dayAnchors(nodes: HistoryNode[]) {
-  const dates = new Map<string, number>();
-  nodes.forEach(({ day }, index) => {
-    if (!dates.has(day)) dates.set(day, index);
-  });
-  return dates;
+// Group only for navigation. Individual comparisons still use the full,
+// chronologically ordered stream, including records from collapsed dates.
+export function groupInitial(nodes: HistoryNode[], batch: Timeline['initial']) {
+  if (!batch) return nodes;
+  const ids = new Set(batch.fileIds);
+  const files = nodes.flatMap(n => n.scope === 'file' && ids.has(n.record.id) ? [n.record] : []);
+  const point = nodes.find(n => n.scope === 'folder' && n.record.id === batch.pointId);
+  const first = point ?? nodes.find(n => n.scope === 'file' && n.record === files[0]);
+  if (!first) return nodes;
+  return nodes.flatMap(n => n === first ? [{ ...n, batch: files, key: 'initial' }]
+    : n.scope === 'file' && ids.has(n.record.id) ? [] : [n]);
 }
+
+export type RailRow = { day: string; count: number } | { node: HistoryNode; index: number };
+
+export function railModel(nodes: HistoryNode[], collapsed: Set<string>) {
+  const visible: HistoryNode[] = [];
+  const rows: RailRow[] = [];
+  const days = new Map<string, HistoryNode>();
+  const marks: { node: HistoryNode; date: boolean; offset: number }[] = [];
+  let header: { day: string; count: number } | undefined;
+  for (const node of nodes) {
+    const hidden = collapsed.has(node.day);
+    // Hidden dates retain their marks between the adjacent visible records.
+    const offset = visible.length - (hidden ? 0.5 : 0);
+    if (!header || header.day !== node.day) {
+      header = { day: node.day, count: 0 };
+      rows.push(header);
+      days.set(node.day, node);
+      marks.push({ node, date: true, offset });
+    }
+    header.count++;
+    if (node.scope === 'folder' || node.batch) marks.push({ node, date: false, offset });
+    if (!hidden) rows.push({ node, index: visible.push(node) - 1 });
+  }
+  return { visible, rows, days, marks };
+}
+
+export type RailModel = ReturnType<typeof railModel>;
 
 export type HistoryRow = Change & { known?: boolean; missing?: boolean };
 

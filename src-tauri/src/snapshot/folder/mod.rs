@@ -127,6 +127,7 @@ pub struct Point {
 pub struct Timeline {
     points: Vec<Point>,
     files: Vec<history::FilePoint>,
+    initial: history::Initial,
     unavailable: usize,
 }
 
@@ -218,7 +219,7 @@ pub(crate) fn verify_all(db: &Connection, cas: &CasStore) -> Result<(), AppError
 }
 
 pub fn timeline(db: &Connection, cas: &CasStore, folder_id: i64) -> Result<Timeline, AppError> {
-    folder(db, folder_id)?;
+    let created = folder(db, folder_id)?.created_at;
     let mut stmt =
         db.prepare("SELECT id FROM folder_points WHERE folder_id=? ORDER BY created_at,id")?;
     let mut result = Timeline {
@@ -227,15 +228,33 @@ pub fn timeline(db: &Connection, cas: &CasStore, folder_id: i64) -> Result<Timel
     };
     let mut previous = Tree::default();
     let mut verified = HashMap::new();
+    let mut legacy = None;
     for id in stmt.query_map([folder_id], |r| r.get(0))? {
         match read_point(db, cas, folder_id, id?, &mut verified) {
             Ok((mut point, tree)) => {
+                if point.source == "initial" && result.points.is_empty() && result.unavailable == 0
+                {
+                    legacy = Some(history::initial(
+                        db,
+                        folder_id,
+                        created,
+                        &result.files,
+                        Some((&point, &tree)),
+                    )?);
+                }
                 point.entries = changes(&previous, &tree, true);
                 result.points.push(point);
                 previous = tree;
             }
             Err(_) => result.unavailable += 1,
         }
+    }
+    result.initial = match legacy {
+        Some(batch) => batch,
+        None => history::initial(db, folder_id, created, &result.files, None)?,
+    };
+    if let Some(point) = result.points.iter().find(|p| p.source == "first-scan") {
+        result.initial.point_id = Some(point.id);
     }
     result.points.reverse();
     Ok(result)

@@ -41,6 +41,19 @@ impl Supervisor {
         cas: Arc<CasStore>,
         app: AppHandle,
     ) {
+        self.start_folder_on_add(folder_id, path, config, db, cas, app, false);
+    }
+
+    pub fn start_folder_on_add(
+        &mut self,
+        folder_id: i64,
+        path: PathBuf,
+        config: FolderConfig,
+        db: Arc<Mutex<Connection>>,
+        cas: Arc<CasStore>,
+        app: AppHandle,
+        first_add: bool,
+    ) {
         self.stop_folder(folder_id);
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -71,7 +84,7 @@ impl Supervisor {
                         tracing::warn!("Restarting watcher for folder {folder_id} (attempt {attempt})");
                         let _ = app2.emit("watcher:restarted", serde_json::json!({ "folderId": folder_id }));
                     }
-                    run_watcher_thread(folder_id, path2.clone(), cfg2.clone(), db2.clone(), cas2.clone(), app2.clone(), Arc::clone(&s));
+                    run_watcher_thread(folder_id, path2.clone(), cfg2.clone(), db2.clone(), cas2.clone(), app2.clone(), Arc::clone(&s), first_add && attempt == 0);
                     attempt += 1;
                     if s.load(Ordering::Relaxed) { break; }
                 }
@@ -125,6 +138,7 @@ fn run_watcher_thread<R: Runtime>(
     cas: Arc<CasStore>,
     app: AppHandle<R>,
     stop: Arc<AtomicBool>,
+    first_add: bool,
 ) {
     let debounce_ms = config.debounce_ms.unwrap_or_else(|| match &config.trigger {
         BackupTrigger::Hybrid { debounce_secs, .. } => *debounce_secs * 1000,
@@ -159,7 +173,7 @@ fn run_watcher_thread<R: Runtime>(
 
     let ignore_matcher = IgnoreMatcher::new(&path, &config.ignore_globs);
     tracing::info!("Watcher started for folder {folder_id} at {path:?}");
-    automatic_point(folder_id, "initial", &db, &cas, &app);
+    automatic_point(folder_id, scan_source(first_add), &db, &cas, &app);
 
     while !stop.load(Ordering::Relaxed) {
         match event_rx.recv_timeout(Duration::from_millis(250)) {
@@ -556,13 +570,30 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
 }
 
 
+// Only the original add owns this source, even if a restart races enumeration.
+fn scan_source(first_add: bool) -> &'static str {
+    if first_add { "first-scan" } else { "change" }
+}
+
 pub fn initial_scan<R: Runtime>(
+    folder_id: i64,
+    root: &Path,
+    config: &FolderConfig,
+    db: &Arc<Mutex<Connection>>,
+    cas: &Arc<CasStore>,
+    app: &AppHandle<R>,
+) -> Result<(), AppError> {
+    scan_on_add(folder_id, root, config, db, cas, app, true)
+}
+
+pub fn scan_on_add<R: Runtime>(
     folder_id: i64,
     root: &std::path::Path,
     config: &FolderConfig,
     db: &Arc<Mutex<Connection>>,
     cas: &Arc<CasStore>,
     app: &AppHandle<R>,
+    first_add: bool,
 ) -> Result<(), AppError> {
     let ignore_matcher = IgnoreMatcher::new(root, &config.ignore_globs);
     let entries = collect_files(root, &ignore_matcher, config.max_depth)?;
@@ -595,7 +626,7 @@ pub fn initial_scan<R: Runtime>(
 
         } else {
 
-            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, "initial", true, None) {
+            if let Err(e) = snapshot_file_inner(folder_id, &abs_path, &rel_path, config, db, cas, app, false, scan_source(first_add), true, None) {
                 tracing::debug!("initial_scan: skipped {rel_path}: {e}");
             } else {
                 new_count += 1;
@@ -622,6 +653,7 @@ pub fn initial_scan<R: Runtime>(
         );
     }
     append_activity_log(app, "scan_complete", None, Some(&format!("total={total} new={new_count}")));
+    let _ = app.emit("folder:point", folder_id);
 
     Ok(())
 }
@@ -946,7 +978,7 @@ mod tests {
                 env.app.handle().clone(), Arc::clone(&stop),
             );
             let (folder_id, store) = (env.folder_id, Arc::clone(&store));
-            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, store, app, stop))
+            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, store, app, stop, false))
         };
         std::thread::sleep(Duration::from_millis(300));
 
@@ -965,6 +997,22 @@ mod tests {
     }
 
     #[test]
+    fn readded_folder_scan_and_new_files_are_not_part_of_the_first_batch() {
+        let e = setup();
+        let scan = |fresh| scan_on_add(e.folder_id, &e.root, &e.config, &e.db, &e.cas, e.app.handle(), fresh).unwrap();
+        std::fs::write(e.root.join("first"), "original").unwrap();
+        scan(true);
+        std::fs::write(e.root.join("second"), "later").unwrap();
+        scan(false);
+        e.save("third", "ordinary");
+        let conn = e.db.lock().unwrap();
+        let data = serde_json::to_value(crate::snapshot::folder::timeline(&conn, &e.cas, e.folder_id).unwrap()).unwrap();
+        assert_eq!(data["files"].as_array().unwrap().len(), 3);
+        assert_eq!(data["initial"]["fileIds"], serde_json::json!([data["files"][2]["id"]]));
+        assert!(data["initial"]["pointId"].is_null());
+    }
+
+    #[test]
     fn watcher_records_empty_directory_creation_and_deletion_without_file_versions() {
         let env = setup();
         let stop = Arc::new(AtomicBool::new(false));
@@ -977,7 +1025,7 @@ mod tests {
             env.app.handle().clone(),
             stop.clone(),
         );
-        let handle = std::thread::spawn(move || run_watcher_thread(id, root, cfg, db, cas, app, s));
+        let handle = std::thread::spawn(move || run_watcher_thread(id, root, cfg, db, cas, app, s, true));
         let wait_for = |count: i64| {
             let start = Instant::now();
             loop {
@@ -1017,6 +1065,7 @@ mod tests {
         assert_eq!(data["points"][0]["source"], "change");
         assert_eq!(data["points"][0]["entries"][0]["kind"], "removed");
         assert_eq!(data["points"][1]["entries"][0]["path"], "empty");
+        assert_eq!(data["initial"]["pointId"], data["points"][2]["id"]);
     }
 
     #[test]
@@ -1107,7 +1156,7 @@ mod tests {
                 env.app.handle().clone(), Arc::clone(&stop),
             );
             let folder_id = env.folder_id;
-            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, cas, app, stop))
+            std::thread::spawn(move || run_watcher_thread(folder_id, root, cfg, db, cas, app, stop, false))
         };
         std::thread::sleep(Duration::from_millis(300));
 

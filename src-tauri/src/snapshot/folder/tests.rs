@@ -554,6 +554,54 @@ fn locked_original_rolls_back_earlier_moves() {
 }
 
 #[test]
+fn legacy_initial_scan_is_bounded_and_never_promotes_damaged_manifests() {
+    let f = Fixture::new();
+    let save = |path: &str, source: &str| {
+        let file = repo::upsert_file(&f.db, f.id, path, false, None, 0).unwrap();
+        let hash = f.cas.put(b"one").unwrap();
+        repo::increment_cas_ref(&f.db, &hash, 3).unwrap();
+        repo::insert_snapshot(&f.db, file.id, &hash, 3, 0, source)
+            .unwrap()
+            .id
+    };
+    let first = save("a", "initial");
+    let at = repo::now_unix();
+    repo::log_activity(&f.db, f.id, at, "scan_complete", None, None, None).unwrap();
+    save("b", "manual");
+    save("c", "change");
+    let later = save("d", "initial");
+    f.db.execute(
+        "UPDATE snapshots SET created_at=? WHERE id=?",
+        params![at + 1, later],
+    )
+    .unwrap();
+    fs::write(f.root.join("a"), b"one").unwrap();
+    let id = f.save("initial");
+    fs::write(f.root.join("b"), b"two").unwrap();
+    f.save("initial");
+    let list = f.list();
+    assert_eq!(list.files.len(), 4);
+    assert_eq!(list.initial.file_ids, [first]);
+    assert_eq!(list.initial.point_id, Some(id));
+    f.db.execute("UPDATE folder_points SET checksum='' WHERE id=?", [id])
+        .unwrap();
+    let list = f.list();
+    assert_eq!(list.unavailable, 1);
+    assert_eq!(list.initial.point_id, None);
+    assert_eq!(list.initial.file_ids, [first]);
+    assert!(preview(&f.db, &f.cas, &f.request(id, None)).is_err());
+    f.db.execute("DELETE FROM folder_points WHERE id=?", [id])
+        .unwrap();
+    // The restart point contains an extra file. A shared hash is insufficient
+    // even if the old manifest and completion log are both gone.
+    f.db.execute("DELETE FROM activity_log", []).unwrap();
+    let list = f.list();
+    assert_eq!(list.points.len(), 1);
+    assert!(list.initial.file_ids.is_empty());
+    assert_eq!(list.initial.point_id, None);
+}
+
+#[test]
 fn dense_file_events_renames_missing_bytes_and_manifest_diffs_are_independent() {
     let f = Fixture::new();
     let file = repo::upsert_file(&f.db, f.id, "renamed", false, None, 0).unwrap();

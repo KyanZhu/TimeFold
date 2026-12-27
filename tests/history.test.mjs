@@ -7,7 +7,7 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
-const { historyNodes, historyRows, dayAnchors } = await server.ssrLoadModule('/src/lib/historyNodes.ts');
+const { historyNodes, historyRows, railModel, groupInitial } = await server.ssrLoadModule('/src/lib/historyNodes.ts');
 const { capacity } = await server.ssrLoadModule('/src/lib/storageCapacity.ts');
 const { syncLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts');
 await server.close();
@@ -18,11 +18,33 @@ test('local dates are anchors, tied timestamps and IDs never collapse', () => {
   const points = [{ id: 1, createdAt: midnight }, { id: 2, createdAt: midnight - 1 }];
   const nodes = historyNodes({ files, points });
   assert.equal(new Set(nodes.map(n => n.key)).size, 302);
-  assert.deepEqual([...dayAnchors(nodes)], [['2026-12-27', 0], ['2026-12-26', 301]]);
+  const rail = railModel(nodes, new Set());
+  assert.deepEqual([...rail.days].map(([day, node]) => [day, rail.visible.indexOf(node)]),
+    [['2026-12-27', 0], ['2026-12-26', 301]]);
+  const closed = railModel(nodes, new Set(['2026-12-27']));
+  assert.deepEqual(closed.visible, [nodes[301]]);
+  assert.deepEqual(closed.rows[0], { day: '2026-12-27', count: 301 });
+  assert.equal(closed.marks.length, 4);
+  assert.equal(railModel(nodes, new Set(rail.days.keys())).visible.length, 0);
   assert.equal(nodes[0].key, 'folder-1');
   assert.equal(nodes[1].key, 'file-299');
   assert.equal(nodes.at(-1).key, 'folder-2');
   assert.deepEqual(historyNodes({ files: [], points: [] }), []);
+});
+
+test('only explicit first scan members collapse and the raw projection remains intact', () => {
+  const files = ['first-scan', 'manual', 'change', 'first-scan'].map((source, id) =>
+    ({ id, source, fileId: id, path: String(id), createdAt: 10, kind: 'added' }));
+  const raw = historyNodes({ files, points: [{ id: 1, createdAt: 10 }, { id: 0, createdAt: 10 }] });
+  const grouped = groupInitial(raw, { pointId: 0, fileIds: [0, 3] });
+  assert.deepEqual(grouped.map(n => n.key), ['folder-1', 'initial', 'file-2', 'file-1']);
+  assert.equal(grouped[1].scope, 'folder');
+  assert.equal(grouped[1].batch.length, 2);
+  assert.equal(historyRows(raw, raw.indexOf(grouped[2])).length, 3);
+  const partial = groupInitial(raw.slice(2), { pointId: null, fileIds: [0, 3] });
+  assert.equal(partial[0].scope, 'file');
+  assert.equal(railModel(partial, new Set()).marks.length, 2);
+  assert.equal(groupInitial(raw, undefined), raw);
 });
 
 test('partial observations never include future files or cross a manifest boundary', () => {

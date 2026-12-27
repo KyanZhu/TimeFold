@@ -61,6 +61,7 @@ pub async fn add_folder(
         repo::get_folder_by_path(&conn, &canonical_str).map_err(|e| e.to_string())?
     };
 
+    let first_add = existing.is_none();
     let folder = match existing {
         Some(f) if f.deleted_at.is_none() => {
             return Err(format!("This folder is already being watched: {canonical_str}"));
@@ -100,7 +101,7 @@ pub async fn add_folder(
 
     tokio::spawn(async move {
         tokio::task::spawn_blocking(move || {
-            if let Err(e) = supervisor::initial_scan(folder_id, &scan_path, &scan_config, &db2, &cas2, &app2) {
+            if let Err(e) = supervisor::scan_on_add(folder_id, &scan_path, &scan_config, &db2, &cas2, &app2, first_add) {
                 tracing::warn!("initial_scan failed for folder {folder_id}: {e}");
             }
         })
@@ -110,7 +111,7 @@ pub async fn add_folder(
 
     {
         let mut sup = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?;
-        sup.start_folder(folder.id, folder_path, config, db, cas, app);
+        sup.start_folder_on_add(folder.id, folder_path, config, db, cas, app, first_add);
     }
 
     Ok(folder)
