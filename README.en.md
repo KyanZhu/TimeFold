@@ -4,51 +4,43 @@
 
 <h1 align="center">TimeFold</h1>
 
-<p align="center">TimeFold keeps a local history of your files so you can recover work you’ve overwritten.</p>
+<p align="center">TimeFold tracks how a folder changes on your computer so you can recover a paragraph or a whole set of files.</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 ## What can TimeFold do?
 
-- **Track changes.** Choose a folder, then edit and save your files as usual. TimeFold records changes on your computer, even offline.
-- **Compare revisions.** Browse earlier saves by date, see which lines of text changed, or compare images side by side.
-- **Recover files.** Restore a single file, or preview a batch of files and copy them to another folder.
+Yesterday you sent off `draft.md` and its matching `illustration.png`. Today you rewrote the ending and swapped the image. To get just the old paragraph back, open the draft’s history. To recover the pair you sent, look for a folder snapshot from that time.
 
-## Bring back yesterday’s ending
+## Start recording
 
-You’ve just saved a rewrite and realized you liked yesterday’s ending better. If TimeFold recorded that draft, you can get the paragraph back without losing today’s edits.
+1. Choose a folder in the welcome guide or select **Add folder** in the sidebar. Pick your writing folder, check the items you want to track, and choose **Start watching**.
+2. Edit and save as usual. By default, TimeFold records file changes locally and tries to take folder snapshots during the first scan and when it detects changes. It works offline.
+3. Before sending your work, save both files. On the **Files** tab, choose **Folder snapshot**, add an optional note such as “Friday submission,” and select **Create snapshot**. To capture just one file, select it and click the camera button. If nothing has changed, TimeFold skips the duplicate. Use **Add note** on the existing record instead.
 
-1. **Before you write, add a folder.** Choose **Add folder** in the sidebar and select your writing folder. With the default settings, TimeFold automatically records changes as you save.
-2. **Find the paragraph.** Open the history for `draft.md`. Select yesterday’s draft to see a line-by-line comparison with the current text. If you only want the ending, copy it from the comparison and paste it into your editor.
-3. **Restore the whole draft if needed.** Choose **Restore this version** and check the date and time. Make sure **Keep the current file as a version first** is on before you confirm.
+TimeFold opens the default backup library unless you choose another. Under **Settings** → **Storage** → **Backup storage**, use **Select existing database** to switch libraries or **Migrate database** to move the current library to a separate, empty local folder.
+
+## Explore the folder timeline
+
+Open **Folder timeline**. The list on the right runs from oldest at the top to newest at the bottom. Scroll up in the list to see earlier records or drag the slider to move quickly. Hollow circles take you to the latest record on a given day. Solid circles take you to folder snapshots or the first backup. Browsing leaves your files untouched.
+
+- **Single file** shows what changed since the previous save of that file. The list of last known paths may be incomplete. You cannot restore the whole folder from this record.
+- **Folder snapshot** lists the files and folders saved together. Select **Only changes** to see paths added, changed, or removed since the previous available snapshot. A first backup containing only individual file records cannot restore the whole folder either.
+
+## Recover yesterday’s work
+
+**Just the ending or the whole draft.** Under **Files**, open `draft.md` and select yesterday’s record to compare it with the current text line by line. If you only want the ending, copy it from the comparison and paste it into your editor. To restore the whole draft, click the restore button, check the time, leave the option to save the current file first enabled, and confirm. This leaves `illustration.png` untouched.
+
+**The draft and illustration together.** In **Folder timeline**, find the snapshot from when you sent your work and check that it contains both files. Start with **Preview export to empty folder**. Choose an empty folder outside the backup library and all registered watch folders. Review the destination and differences, then select **Export copy**. Your working files stay in place. A **Partial folder snapshot** only supports exporting the items it contains.
+
+**To replace the original folder contents**, close open files and choose **Preview in place**. Both the snapshot and the current folder must be free of excluded or oversized items. Once the checks pass and the preview shows differences, tick the confirmation box and choose **Replace in place**. TimeFold first moves all current contents, including newer files, to a sibling folder for rollback. Keep the path shown on screen.
 
 > Restoring in place overwrites the current file. Keep a separate backup of important files on another device in case your drive fails.
 
+When you finish the project, right-click the folder in the sidebar, choose **Stop watching folder**, and confirm. Your files stay where they are. You can still browse saved records and notes under **Trash** in the sidebar. Trash never empties automatically. If the original folder is available and doesn’t conflict with another watched folder, choose **Restore monitoring** to resume with the previous settings. Confirming **Delete backups permanently** erases this folder’s history and settings from the current library. This cannot be undone. Your original files stay intact.
+
 ## Project origins and acknowledgments
 
-TimeFold builds on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by [TheHolyOneZ](https://github.com/TheHolyOneZ). KyanZhu maintains TimeFold independently. Thank you to the original author and all contributors.
+KyanZhu independently maintains TimeFold, based on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by [TheHolyOneZ](https://github.com/TheHolyOneZ), with thanks to the original author and all contributors.
 
-ZFileTimeMachine © 2026 TheHolyOneZ. You may use, modify, and redistribute this software under the [GNU GPL-3.0 or later](LICENSE). Distributed modifications must comply with the applicable GPL terms. This software comes without warranty.
-
-<details>
-<summary>Original copyright and license notice</summary>
-
-```
-ZFileTimeMachine
-Copyright (C) 2026  TheHolyOneZ
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-```
-
-</details>
+ZFileTimeMachine © 2026 TheHolyOneZ · [GNU GPL-3.0 or later](LICENSE) · [GNU licensing](https://www.gnu.org/licenses/)

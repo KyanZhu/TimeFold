@@ -4,51 +4,43 @@
 
 <h1 align="center">TimeFold</h1>
 
-<p align="center">自动在本机保存文件的修改历史，帮你找回被覆盖的内容。</p>
+<p align="center">在本机记录文件夹里的变化，找回一段文字，或取回当时整套文件。</p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 ## TimeFold 能做什么？
 
-- **记录修改。** 选好文件夹后，照常编辑和保存文件。TimeFold 在本机记录变化，离线也能用。
-- **对比内容。** 按时间翻看历史记录，逐行查看文本的增删，或把新旧图片并排比较。
-- **找回文件。** 恢复单个文件，或预览多个文件的恢复结果，再把它们复制到另一个文件夹。
+昨天交稿时，`草稿.md` 和 `配图.png` 刚好配套。今天你重写了结尾，也换了图。想找回昨天那段话，可以只看文稿的修改记录。想取回昨天交出去的整套稿件，就找当时的文件夹快照。
 
-## 怎样找回昨天写的结尾？
+## 开始记录
 
-假设你今天重写了结尾，保存后又觉得昨天那段更好。只要历史记录里还留着昨天的稿子，你就能找回那段话，同时保留今天的其他修改。
+1. 在首次使用向导中选择文件夹，或在侧边栏点「添加文件夹」。选中稿件目录，勾选需要记录的内容，点「开始监控」。
+2. 照常编辑和保存。默认情况下，TimeFold 在本机自动记录文件改动，也会在首次扫描和检测到变化时尝试保存文件夹快照。离线也能用。
+3. 交稿前，先保存文稿和配图。在「文件」页点「文件夹快照」，可填上「周五交稿」再点「创建快照」。只想记录一个文件时，选中它，点相机按钮。内容没变时不会重复保存，可在已有记录上点「添加备注」。
 
-1. **写作前，添加文件夹。** 在侧边栏选择「添加文件夹」，选中存放稿件的目录。默认情况下，保存稿件时 TimeFold 会自动记录改动。
-2. **找到那一段。** 打开 `草稿.md` 的历史记录，选中昨天的稿件，与当前内容逐行对比。只想换回结尾时，从对比视图复制那段文字，粘贴到编辑器里即可。
-3. **需要恢复整篇时，** 选择「恢复此版本」，核对时间，确保已开启「先将当前文件保存为一个版本」，再确认恢复。
+未指定其他位置时，TimeFold 自动打开默认备份库。在「设置」→「存储空间」的「备份存储位置」下，可用「选择已有数据库」切换备份库，或用「迁移数据库」将当前库迁到独立的本地空文件夹。
+
+## 沿着目录时间轴看变化
+
+打开「目录时间轴」，右侧列表按时间从早到晚排列，最新记录在底部。在列表中向上滚动鼠标滚轮可回看更早的记录，也可以拖动滑块快速定位。点空心圆可跳到当天最新的记录，点实心圆可查看文件夹快照或首次备份。浏览不会改动文件。
+
+- **单文件记录**显示这个文件相对上一次保存的变化。列表中其他路径来自当时已知的记录，可能有遗漏，不能据此恢复整个文件夹。
+- **文件夹快照**列出当时保存的目录和文件。勾选「仅看变化」，可查看与上一份可用快照相比新增、修改或移除的路径。首次备份如果只有单文件记录，也不能整组恢复。
+
+## 怎样找回昨天的稿件？
+
+**只要结尾或整篇文稿。** 在「文件」页打开 `草稿.md`，选中昨天的记录，与当前内容逐行对比。只想换回结尾时，从对比视图复制那段文字，粘贴到编辑器里即可。要恢复整篇，点击恢复按钮，核对时间，保留先保存当前文件的选项，再确认恢复。`配图.png` 不会改变。
+
+**文稿和配图一起取回。** 在「目录时间轴」找到交稿时的快照，确认其中有这两个文件。建议先点「预览导出到空目录」，选择一个空文件夹，避开备份库和所有已登记的监控目录。核对路径和差异后点「确认导出副本」。原稿保持不变。标为「文件夹快照 · 部分」的快照只能导出已收录的内容。
+
+**需要替换原目录时，** 先关闭正在使用的文件，点「预览原位恢复」。只有快照和当前目录都没有被排除或超限的项目、检查通过且确有差异时，才能勾选确认并点「确认原位替换」。当前全部内容，包括交稿后新增的文件，都会先移到同级回退目录。请保留界面显示的回退路径。
 
 > 恢复整份文件会覆盖当前内容。为防硬盘损坏，请把重要文件另存一份到其他设备。
 
+交稿后不再需要记录改动时，右键单击侧边栏里的文件夹，选择「取消监控文件夹」并确认。原文件保持不变，旧记录和备注留在侧边栏的「回收站」里，不会自动清空。原目录可用且与其他监控目录不冲突时，可点「恢复监控」沿用原设置。选择「彻底删除备份」并确认后，当前库中该文件夹的历史和设置将永久删除，原文件不受影响。
+
 ## 项目来源与致谢
 
-TimeFold 基于 [TheHolyOneZ](https://github.com/TheHolyOneZ) 的 [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) 二次开发，由 KyanZhu 独立维护。感谢原作者及所有贡献者。
+TimeFold 基于 [TheHolyOneZ](https://github.com/TheHolyOneZ) 的 [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) 开发，由 KyanZhu 独立维护，感谢原作者和所有贡献者。
 
-ZFileTimeMachine © 2026 TheHolyOneZ。你可以依照 [GNU GPL-3.0 或后续版本](LICENSE) 使用、修改和再分发本软件。分发修改版时须遵守相应的 GPL 条款。本软件不提供任何担保。
-
-<details>
-<summary>原始版权与许可声明</summary>
-
-```
-ZFileTimeMachine
-Copyright (C) 2026  TheHolyOneZ
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-```
-
-</details>
+ZFileTimeMachine © 2026 TheHolyOneZ · [GNU GPL-3.0 或后续版本](LICENSE) · [GNU 许可说明](https://www.gnu.org/licenses/)
