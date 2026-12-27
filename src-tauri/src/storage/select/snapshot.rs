@@ -1,6 +1,8 @@
 //! Never open a source with sidecars through SQLite, even in read-only mode.
 //! On Windows hold deny-write/delete handles until the private view is dropped.
 use super::*;
+#[cfg(windows)]
+mod wal;
 
 pub(super) struct Snapshot {
     pub conn: Connection,
@@ -74,7 +76,7 @@ pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
 
 #[cfg(windows)]
 fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
-    use std::io::{Read, Seek};
+    use std::io::Seek;
     let mut inputs = vec![
         ("db.sqlite", db),
         ("db.sqlite-wal", guard(&root.join("db.sqlite-wal"))?),
@@ -82,7 +84,6 @@ fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<S
     if shm {
         inputs.push(("db.sqlite-shm", guard(&root.join("db.sqlite-shm"))?));
     }
-    let wal_len = inputs[1].1.metadata()?.len();
     let scratch_root = paths::directory(&std::env::temp_dir())?;
     if scratch_root.starts_with(root)
         || storage
@@ -116,52 +117,9 @@ fn isolated(storage: &Storage, root: &Path, db: fs::File, shm: bool) -> Result<S
             hex::encode(hash),
         ));
     }
-    // Both 48-byte SQLite WalIndexHdr copies must agree on the committed
-    // frame and WAL generation. Never use SHM as a source of database pages.
-    let mut indexed = None;
-    if shm {
-        let mut headers = [0u8; 96];
-        fs::File::open(dir.join("db.sqlite-shm"))?
-            .read_exact(&mut headers)
-            .map_err(|_| AppError::Other(JOURNAL.into()))?;
-        if headers[..48] != headers[48..] {
-            return fail(JOURNAL);
-        }
-        let frames = u32::from_ne_bytes(headers[16..20].try_into().unwrap());
-        indexed = Some(i64::from(frames));
-        if frames > 0 {
-            let mut wal = [0u8; 32];
-            fs::File::open(dir.join("db.sqlite-wal"))?
-                .read_exact(&mut wal)
-                .map_err(|_| AppError::Other(JOURNAL.into()))?;
-            if headers[32..40] != wal[16..24] {
-                return fail(JOURNAL);
-            }
-        }
-    }
     let conn = existing(dir)?;
-    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
-    // SQLite itself rebuilds the WAL index and validates the checksums in
-    // private memory. A successful integrity_check alone is insufficient:
-    // SQLite silently ignores invalid frames and uncommitted tails.
-    let page: u64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
-    let (busy, frames, copied): (i64, i64, i64) =
-        conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?;
-    if busy != 0
-        || frames < 0
-        || indexed.is_some_and(|n| n != frames)
-        || frames != copied
-        || wal_len
-            != if frames == 0 {
-                0
-            } else {
-                32 + frames as u64 * (24 + page)
-            }
-    {
-        return fail(JOURNAL);
-    }
+    let (main_and_wal, index) = inputs.split_at_mut(2);
+    wal::check(&conn, &mut main_and_wal[1].1, index.first_mut().map(|(_, f)| f))?;
     Ok(Snapshot {
         conn,
         fingerprints,

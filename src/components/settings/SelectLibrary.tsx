@@ -18,11 +18,22 @@ const problems = [
   'storageLocked', 'storageIncompatible', 'storageRootMissing', 'storageSelectionChanged',
   'storageAccessDenied', 'storageCopySpace', 'storageWalUnverified', 'storageRollbackJournal',
   'storageWalMissing', 'storageDatabaseInvalid',
+  'storageWalIndexSize', 'storageWalIndexHeader', 'storageWalIndexCommit',
+  'storageWalCheckpoint', 'storageWalFrameSize', 'storageWalNoCommit',
+  'storageWalCurrentTail', 'storageWalTailUnproven',
   'storageVerificationFailed',
 ] as const;
 
-function describeProblem(error: string) {
-  return tr(problems.find(key => key === error) ?? 'storageVerificationFailed');
+export function selectionProblem(error: string, conflict = false) {
+  const [code, detail, extra] = error.split('|');
+  const key = problems.find(value => value === code);
+  const diagnostic = key?.startsWith('storageWal') && !extra && detail &&
+    /^TFW1 w=\d+ s=-?\d+ p=\d+ i=-?\d+ f=-?\d+ c=-?\d+ b=-?\d+$/.test(detail)
+    ? key + ' ' + detail : '';
+  return {
+    message: key ? tr(key) : conflict ? tr('storageVerificationFailed') : error,
+    diagnostic,
+  };
 }
 
 export function SelectLibrary({ disabled, recovery, conflict, initialError, onBusy }: Props) {
@@ -30,6 +41,18 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
   const [plan, setPlan] = useState<LibrarySelection>();
   const [error, setError] = useState(initialError ?? '');
   const lastFolder = useRef<string>();
+  const { message, diagnostic } = selectionProblem(error, conflict);
+  const [copied, setCopied] = useState(false);
+  const diagnosticText = useRef<HTMLInputElement>(null);
+
+  async function copyDiagnostic() {
+    try {
+      await navigator.clipboard.writeText(diagnostic);
+      setCopied(true);
+    } catch {
+      diagnosticText.current?.select();
+    }
+  }
 
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -52,6 +75,7 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
     onBusy?.(value);
   }
   async function preview(retry?: string) {
+    setCopied(false);
     working(true);
     setError('');
     lastFolder.current = undefined;
@@ -86,7 +110,14 @@ export function SelectLibrary({ disabled, recovery, conflict, initialError, onBu
       </Button>
       {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
-      {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', conflict ? describeProblem(error) : error)}</p>}
+      {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', message)}</p>}
+      {diagnostic && <div className="space-y-1">
+        <input ref={diagnosticText} readOnly value={diagnostic} aria-label={tr('walDiagnostic')}
+          className="w-full font-mono text-xs bg-transparent select-text" onFocus={e => e.currentTarget.select()} />
+        <Button size="sm" onClick={() => void copyDiagnostic()}>
+          {tr(copied ? 'walDiagnosticCopied' : 'walDiagnostic')}
+        </Button>
+      </div>}
       {error && lastFolder.current && <Button size="sm" disabled={disabled || busy} onClick={() => void preview(lastFolder.current)}>
         {tr('selectionRetryPreview')}
       </Button>}

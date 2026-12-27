@@ -44,6 +44,32 @@ fn writer_process() {
         std::io::stdin().read_line(&mut String::new()).unwrap();
         return;
     }
+    if mode.starts_with("reuse") {
+        db.execute_batch("PRAGMA synchronous=NORMAL").unwrap();
+        repo::set_setting(&db, "test", "old").unwrap();
+        let pages: usize = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        repo::set_setting(&db, "padding", &"p".repeat((517 - pages) * 4092)).unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint=1012")
+            .unwrap();
+        for n in 0..1012 {
+            repo::set_setting(&db, "test", &n.to_string()).unwrap();
+        }
+        assert_eq!(
+            root.join("db.sqlite-wal").metadata().unwrap().len(),
+            4169472
+        );
+        assert_eq!(root.join("db.sqlite").metadata().unwrap().len(), 2117632);
+        // The next write reuses frame one. Repeat with a shorter generation.
+        if mode != "reuse" {
+            for n in 0..600 {
+                repo::set_setting(&db, "test", &n.to_string()).unwrap();
+            }
+            let n: i64 = db
+                .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(2))
+                .unwrap();
+            assert_eq!(n, 600);
+        }
+    }
     repo::set_setting(&db, "test", "committed").unwrap();
     match mode.as_str() {
         "closed" => return,
@@ -56,7 +82,8 @@ fn writer_process() {
             assert!(busy == 0 && frames > 0 && frames == copied);
         }
         "abrupt" | "wal-only" => (),
-        "history" => {
+        "truncate" => db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap(),
+        "history" | "reuse" | "reuse-twice" | "reuse-spill" | "history-spill" => {
             let watched = root.parent().unwrap().join("watched");
             fs::create_dir(&watched).unwrap();
             let add = |path: &Path| {
@@ -84,6 +111,12 @@ fn writer_process() {
                 "UPDATE files SET note='file note'; UPDATE snapshots SET note='version note'",
             )
             .unwrap();
+            if mode.ends_with("spill") {
+                db.execute_batch("PRAGMA cache_size=2;BEGIN IMMEDIATE")
+                    .unwrap();
+                repo::set_setting(&db, "test", &"z".repeat(512 * 1024)).unwrap();
+                std::process::exit(0)
+            }
             db.execute_batch("BEGIN IMMEDIATE").unwrap();
             repo::set_setting(&db, "test", "uncommitted").unwrap();
         }
@@ -95,6 +128,72 @@ fn writer_process() {
         _ => panic!(),
     }
     std::process::exit(0)
+}
+
+#[test]
+fn reuse_preview() {
+    for mode in ["reuse", "reuse-twice", "history-spill", "reuse-spill"] {
+        let (_tmp, local, old, new) = dual();
+        assert!(writer(&new, mode).status().unwrap().success());
+        let before = contents(&local);
+        let (digest, frames) = reference_digest(&new);
+        let lengths = ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"]
+            .map(|name| new.join(name).metadata().unwrap().len());
+        let s = conflict(&local, &old);
+        let result = s
+            .preview_selection(&new, None)
+            .map_err(select::conflict_error);
+        println!(
+            "{} {:?} frames={} preview={:?}",
+            mode,
+            lengths,
+            frames,
+            result.as_ref().map(|_| ())
+        );
+        if mode.starts_with("reuse") {
+            assert_eq!(lengths, [2117632, 4169472, 32768]);
+            assert_eq!(frames, 26);
+        }
+        assert_eq!(before, contents(&local));
+        if mode.ends_with("spill") {
+            assert!(result
+                .unwrap_err()
+                .starts_with("storageWalCurrentTail|TFW1 "));
+        } else {
+            assert_eq!(
+                serde_json::to_value(result.unwrap()).unwrap()["digest"],
+                digest
+            );
+        }
+    }
+}
+
+// Independent normal-mode SQLite reader of the closed fixture, without
+// calling the product's snapshot, WAL parser or exclusive checkpoint.
+fn reference_digest(root: &Path) -> (String, i64) {
+    let reference = tempfile::tempdir().unwrap();
+    for name in ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"] {
+        fs::copy(root.join(name), reference.path().join(name)).unwrap();
+    }
+    let db = Connection::open(reference.path().join("db.sqlite")).unwrap();
+    let mut verified = Connection::open_in_memory().unwrap();
+    {
+        let copy = rusqlite::backup::Backup::new(&db, &mut verified).unwrap();
+        assert!(matches!(
+            copy.step(-1).unwrap(),
+            rusqlite::backup::StepResult::Done
+        ));
+    }
+    assert_eq!(
+        repo::get_setting(&verified, "test").unwrap().as_deref(),
+        Some("committed")
+    );
+    let digest = transfer::database_hash(&verified).unwrap();
+    assert_eq!(transfer::database_hash(&db).unwrap(), digest);
+    let frames: i64 = db
+        .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(1))
+        .unwrap();
+    (hex::encode(digest), frames)
 }
 
 #[test]
@@ -132,17 +231,26 @@ fn isolated_exit() {
 
 #[test]
 fn committed_history_in_both_directions() {
-    for legacy in [false, true] {
+    for (legacy, mode) in [
+        (false, "history"),
+        (true, "history"),
+        (false, "reuse-twice"),
+        (true, "reuse"),
+    ] {
         let (_tmp, local, old, new) = dual();
         let (chosen, other) = if legacy { (&old, &new) } else { (&new, &old) };
         let main = fs::read(chosen.join("db.sqlite")).unwrap();
-        assert!(writer(chosen, "history").status().unwrap().success());
-        assert_eq!(main, fs::read(chosen.join("db.sqlite")).unwrap());
+        assert!(writer(chosen, mode).status().unwrap().success());
+        if mode == "history" {
+            assert_eq!(main, fs::read(chosen.join("db.sqlite")).unwrap());
+        }
         let before = contents(&local);
+        let (expected, _) = reference_digest(chosen);
         let mut s = conflict(&local, &old);
         drop(s.preview_selection(chosen, None).unwrap());
         let plan = s.preview_selection(chosen, None).unwrap();
         let summary = serde_json::to_value(&plan).unwrap();
+        assert_eq!(summary["digest"], expected);
         assert_eq!(summary["versions"], 1);
         assert_eq!(summary["points"], 1);
         assert_eq!(summary["notes"], 3);
@@ -311,17 +419,19 @@ fn ambiguous_journals_permissions_and_damage_do_not_write() {
                     }
                     _ => assert!(wal.metadata().unwrap().len() > 100_000),
                 }
-                if mode == "orphan" {
-                    "storageWalMissing"
-                } else {
-                    "storageWalUnverified"
+                match mode {
+                    "orphan" => "storageWalMissing",
+                    "spilled" => "storageWalCurrentTail",
+                    "mixed-index" => "storageWalIndexHeader",
+                    _ => "storageWalIndexCommit",
                 }
             }
         };
         let before = contents(&local);
         let error = s.preview_selection(&new, None).unwrap_err();
         println!("{mode} {error}");
-        assert_eq!(select::conflict_error(error), key, "{mode}");
+        let message = select::conflict_error(error);
+        assert_eq!(message.split('|').next().unwrap(), key, "{mode}");
         assert_eq!(before, contents(&local));
     }
 }
@@ -375,6 +485,43 @@ fn committed_wal_change_invalidates_preview() {
     );
     let renewed = s.preview_selection(&new, None).unwrap();
     assert_eq!(serde_json::to_value(renewed).unwrap()["notes"], 3);
+    assert_eq!(before, contents(&local));
+}
+
+#[test]
+fn rejected_wal_at_restart_keeps_both_originals_and_does_not_retry() {
+    let (_tmp, local, old, new) = dual();
+    assert!(writer(&new, "abrupt").status().unwrap().success());
+    let mut s = conflict(&local, &old);
+    let plan = s.preview_selection(&new, None).unwrap();
+    let dest = plan.activation().path.clone();
+    s.queue_selection(plan, None).unwrap();
+    assert!(writer(&new, "spilled").status().unwrap().success());
+    let before = (contents(&old), contents(&new));
+    let err = Storage::discover(&old, &local).err().unwrap().to_string();
+    assert!(
+        err.starts_with("storageConflict:storageWalCurrentTail|TFW1 "),
+        "{err}"
+    );
+    assert!(Storage::discover(&old, &local).is_err());
+    assert_eq!(before, (contents(&old), contents(&new)));
+    assert!(!receipts(&choice_dir(&new)).exists());
+    assert!(!dest.exists());
+}
+
+#[test]
+fn truncated_checkpoint_with_empty_wal_preserves_the_commit() {
+    let (_tmp, local, old, new) = dual();
+    assert!(writer(&new, "truncate").status().unwrap().success());
+    assert_eq!(new.join("db.sqlite-wal").metadata().unwrap().len(), 0);
+    let before = contents(&local);
+    let (expected, frames) = reference_digest(&new);
+    assert_eq!(frames, 0);
+    let plan = conflict(&local, &old)
+        .preview_selection(&new, None)
+        .unwrap();
+    assert_ne!(plan.activation().path, new);
+    assert_eq!(serde_json::to_value(plan).unwrap()["digest"], expected);
     assert_eq!(before, contents(&local));
 }
 

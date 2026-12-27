@@ -409,6 +409,9 @@ impl Storage {
         }
         self.receipts_match(false)?;
         read().map_err(|e| {
+            if matches!(&e, AppError::Other(s) if s.starts_with("storageWal")) {
+                return e;
+            }
             AppError::Other(format!(
                 "Cannot verify library / 无法校验备份库 {}: {e}",
                 root.display()

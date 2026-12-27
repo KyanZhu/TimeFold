@@ -703,6 +703,9 @@ fn conflict_missing_identity_copy_and_wrong_control_records_fail_closed() {
     fs::write(new.join("db.sqlite-wal"), b"pending").unwrap();
     let before = contents(&local);
     let err = s.preview_selection(&new, None).unwrap_err();
+    #[cfg(windows)]
+    assert!(select::conflict_error(err).starts_with("storageWalFrameSize|TFW1 "));
+    #[cfg(not(windows))]
     assert_eq!(select::conflict_error(err), "storageWalUnverified");
     assert_eq!(contents(&local), before);
     fs::remove_file(new.join("db.sqlite-wal")).unwrap();

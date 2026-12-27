@@ -64,6 +64,14 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
       ['storageAccessDenied', '读写权限', 'permissions'],
       ['storageCopySpace', '释放空间', 'Free up space'],
       ['storageWalUnverified', 'WAL 日志', 'full WAL'],
+      ['storageWalIndexSize', '索引长度异常', 'index size is unexpected'],
+      ['storageWalIndexHeader', '索引头不一致', 'index headers disagree'],
+      ['storageWalIndexCommit', '最后提交记录不一致', 'disagree on the last commit'],
+      ['storageWalCheckpoint', '临时副本校验', 'checking the temporary database'],
+      ['storageWalFrameSize', '完整的 SQLite 日志帧', 'complete SQLite frames'],
+      ['storageWalNoCommit', '未找到可验证的提交', 'no verifiable commit'],
+      ['storageWalCurrentTail', '本轮 WAL 日志帧', 'current WAL'],
+      ['storageWalTailUnproven', '旧检查点', 'earlier checkpoints'],
       ['storageWalMissing', '缺少 WAL', 'without its WAL'],
       ['storageDatabaseInvalid', 'SQLite 数据库校验失败', 'SQLite could not verify'],
       ['storageRollbackJournal', '回滚日志', 'rollback journal'],
@@ -73,6 +81,12 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
       assert.ok(problem.includes(language === 'zh-CN' ? zh : en));
       assert.ok(!problem.includes(key));
     }
+    const code = 'storageWalIndexCommit';
+    const counters = 'TFW1 w=8272 s=32768 p=4096 i=2 f=0 c=0 b=0';
+    const diagnostic = render({ failure: 'storageConflict:' + code + '|' + counters });
+    assert.ok(diagnostic.includes(code + ' ' + counters));
+    const unsafe = render({ failure: 'storageConflict:' + code + '|' + counters + ' private-name' });
+    assert.doesNotMatch(unsafe, /private-name|TFW1/);
     const selected = render({ notice: { ...plan, selection: true, error: null } });
     assert.match(selected, language === 'zh-CN' ? /监控已全部暂停/ : /All watches are paused/);
     assert.ok(selected.includes('历史 {0} &amp; data'));

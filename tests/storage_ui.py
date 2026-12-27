@@ -103,6 +103,18 @@ def verify(browser, zh):
                 page.evaluate("window.fail='storageLocked'")
                 pick.click()
                 expect(page.get_by_text("系统托盘" if zh else "system tray", exact=False)).to_be_visible()
+                diagnostic = "storageWalCurrentTail|TFW1 w=527392 s=32768 p=4096 i=2 f=2 c=2 b=0"
+                page.evaluate("""error => {
+                    window.fail = error;
+                    Object.defineProperty(navigator, 'clipboard', {
+                      configurable: true, value: {writeText: async value => { window.copiedCode = value; }}
+                    });
+                }""", diagnostic)
+                page.get_by_role("button", name="重新预览" if zh else "Retry preview").click()
+                expect(page.get_by_text("本轮 WAL 日志帧" if zh else "current WAL", exact=False)).to_be_visible()
+                page.get_by_role("button", name="复制诊断码" if zh else "Copy diagnostic code").click()
+                assert page.evaluate("window.copiedCode") == diagnostic.replace("|", " ")
+                assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
                 page.evaluate("window.fail=null; window.wal=true; window.pick=null")
                 page.get_by_role("button", name="重新预览" if zh else "Retry preview").click()
                 page.evaluate("window.pick=window.libraryRoot")
