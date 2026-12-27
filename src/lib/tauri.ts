@@ -21,6 +21,7 @@ import type {
 interface Library { path: string; id: string; default: boolean }
 export interface LibrarySelection {
   source: Library; target: Library; recovery: boolean; conflict?: object;
+  wal?: { copy: Library; bytes: number };
   identity: string[]; digest: string;
   folders: number; watching: number; versions: number; points: number; notes: number; latest: number | null;
 }

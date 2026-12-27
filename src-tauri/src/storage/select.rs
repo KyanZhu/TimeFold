@@ -1,8 +1,16 @@
-//! Reconnect a closed, tagged library in place. Never run schema creation,
-//! recovery, a write probe, or a SQLite WAL reader against a preview.
+//! Reconnect a closed library. Only an explicitly approved independent
+//! copy may be activated when the original has a WAL.
 use super::*;
+mod snapshot;
 
-const BUSY: &str = "Database in use or not cleanly closed. Close all instances and recover any journals in the original installation / 数据库被占用或未正常关闭，请退出所有实例，在原安装环境恢复日志";
+const BUSY: &str = "Database in use. Quit other instances from the tray and retry / 数据库被占用，请从托盘退出其他实例后重试";
+const ACCESS: &str =
+    "Check file and directory permissions and retry / 请检查文件和目录的访问权限后重试";
+const JOURNAL: &str = "Cannot verify the complete WAL. Preserve all files and recover a consistent backup before retrying / 无法验证完整的 WAL，请保留全部文件，恢复一致的备份后重试";
+const ORPHAN: &str = "SHM without WAL. Keep all files and restore a matching backup before retrying / 仅有 SHM，缺少 WAL，请保留全部文件，恢复匹配的备份后重试";
+const INVALID: &str = "SQLite verification failed. Preserve the files and restore a complete backup before retrying / SQLite 校验失败，请保留全部文件并恢复完整备份后重试";
+const ROLLBACK: &str = "Rollback journal present. Preserve all files and recover in the original environment before retrying / 存在回滚日志，请保留全部文件并在原环境恢复后重试";
+const SPACE: &str = "Not enough space for a verified copy. Free space and retry / 没有足够空间创建校验副本，请释放空间后重试";
 const FORMAT: &str = "Incompatible library. A complete tagged TimeFold library with the current schema is required / 版本不兼容，需要带标识且结构与当前版本一致的完整 TimeFold 备份库";
 const ROOT: &str = "Choose the library root with db.sqlite and cas/.library-id / 请选择包含 db.sqlite 和 cas/.library-id 的完整备份库根目录";
 const CONFLICT: &str = "Conflicting library path or identity / 备份库路径或标识冲突";
@@ -17,6 +25,8 @@ pub struct Selection {
     pub(super) recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) conflict: Option<Box<Origins>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wal: Option<Box<WalCopy>>,
     identity: Vec<String>,
     digest: String,
     folders: usize,
@@ -25,6 +35,20 @@ pub struct Selection {
     points: i64,
     notes: i64,
     latest: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct WalCopy {
+    copy: Library,
+    parent: String,
+    files: Vec<(String, String, String)>,
+    bytes: u64,
+}
+
+impl Selection {
+    pub(super) fn activation(&self) -> &Library {
+        self.wal.as_ref().map_or(&self.target, |w| &w.copy)
+    }
 }
 
 fn identity(root: &Path) -> Result<Vec<String>> {
@@ -55,37 +79,47 @@ fn compatible(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn closed(root: &Path) -> Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Deny write/delete opens while reading the immutable snapshot.
-        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
-    }
-    let guard = options
-        .open(root.join("db.sqlite"))
-        .map_err(|e| AppError::Other(format!("{BUSY}: {e}")))?;
-    for sidecar in ["db.sqlite-wal", "db.sqlite-shm", "db.sqlite-journal"] {
-        if fs::symlink_metadata(root.join(sidecar))
-            .err()
-            .map_or(true, |e| e.kind() != std::io::ErrorKind::NotFound)
-        {
-            return fail(BUSY);
-        }
-    }
-    Ok(guard)
+fn classify(error: AppError) -> AppError {
+    use rusqlite::ErrorCode::*;
+    let message = match &error {
+        #[cfg(windows)]
+        AppError::Io(e) if matches!(e.raw_os_error(), Some(32 | 33)) => BUSY,
+        #[cfg(windows)]
+        AppError::Io(e) if matches!(e.raw_os_error(), Some(39 | 112)) => SPACE,
+        AppError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => ACCESS,
+        AppError::Database(e) => match e.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => BUSY,
+            Some(PermissionDenied | ReadOnly) => ACCESS,
+            Some(DiskFull) => SPACE,
+            Some(DatabaseCorrupt | NotADatabase) => INVALID,
+            _ => return error,
+        },
+        _ => return error,
+    };
+    AppError::Other(format!("{message}: {error}"))
 }
 
 // Conflict UI uses stable message keys, without disclosing paths or
 // displaying the bilingual diagnostic twice on the startup screen.
 pub(super) fn conflict_error(error: AppError) -> String {
+    let error = classify(error);
     let text = error.to_string();
     let key = if text.starts_with("storage") {
         return text;
     } else if text.starts_with(BUSY) {
         "storageLocked"
+    } else if text.starts_with(ACCESS) {
+        "storageAccessDenied"
+    } else if text.starts_with(SPACE) {
+        "storageCopySpace"
+    } else if text.starts_with(JOURNAL) {
+        "storageWalUnverified"
+    } else if text.starts_with(ORPHAN) {
+        "storageWalMissing"
+    } else if text.starts_with(INVALID) || text.starts_with("SQLite integrity") {
+        "storageDatabaseInvalid"
+    } else if text.starts_with(ROLLBACK) {
+        "storageRollbackJournal"
     } else if text.starts_with("Unfinished migration") {
         "storageOperationPending"
     } else if text.starts_with("Overlaps")
@@ -260,6 +294,7 @@ impl Storage {
         transfer::verify_existing(conn, root)?;
         let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
         Ok(Selection {
+            wal: None,
             source: if self.resolving() { target.clone() } else { self.record.active.clone() },
             conflict: self.origins.as_ref().filter(|_| self.resolving()).cloned(),
             recovery,
@@ -277,24 +312,74 @@ impl Storage {
         })
     }
 
-    fn preview_closed(&self, root: &Path, source: Option<&Connection>) -> Result<Selection> {
+    fn preview_closed(
+        &self,
+        root: &Path,
+        source: Option<&Connection>,
+        approved: Option<&WalCopy>,
+    ) -> Result<(Selection, snapshot::Snapshot)> {
         let root = paths::directory(root)?;
         let target = self.candidate(&root, source)?;
-        let _guard = closed(&root)?;
         let before = identity(&root)?;
-        let mut uri = tauri::Url::from_file_path(root.join("db.sqlite"))
-            .map_err(|_| AppError::Other(ROOT.into()))?;
-        uri.set_query(Some("immutable=1&mode=ro"));
-        let conn = Connection::open_with_flags(
-            uri.as_str(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )?;
+        let view = snapshot::open(self, &root)?;
+        let conn = &view.conn;
         conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
-        let plan = self.inspect(&conn, target, source.is_none())?;
+        let mut plan = self.inspect(conn, target, source.is_none())?;
+        if !view.fingerprints.is_empty() {
+            let id = approved.map_or_else(new_id, |w| w.copy.id.clone());
+            if Uuid::parse_str(&id).map(|v| v.to_string()).ok().as_ref() != Some(&id)
+                || plan.target.id == id
+                || self.libraries().any(|lib| lib.id == id)
+            {
+                return fail(CONFLICT);
+            }
+            let path = root.with_file_name(format!("TimeFold-recovered-{id}"));
+            paths::check_components(&path)?;
+            if path.try_exists()?
+                || paths::overlaps(&path, &self.preferred)
+                || paths::overlaps(&path, &self.default)
+                || paths::overlaps(&path, &receipts(&self.default))
+                || self
+                    .protected_controls()
+                    .iter()
+                    .any(|p| paths::overlaps(p, &path))
+                || self
+                    .libraries()
+                    .any(|lib| paths::overlaps(&lib.path, &path))
+                || ignore::is_protected(&path)
+                || !ignore::protected_prefixes_in(&path).is_empty()
+            {
+                return fail(CONFLICT);
+            }
+            if let Some(active) = source {
+                paths::check_watches(active, &path, paths::LibraryUse::NewDestination)?;
+            }
+            for row in conn
+                .prepare("SELECT path FROM folders")?
+                .query_map([], |r| r.get::<_, String>(0))?
+            {
+                paths::check_watch_path(Path::new(&row?), &path)?;
+            }
+            let bytes = transfer::estimate(&root, conn)?;
+            let parent = root.parent().ok_or_else(|| AppError::Other(ROOT.into()))?;
+            if capacity(bytes, paths::free(parent)?).is_err() {
+                return fail(SPACE);
+            }
+            plan.wal = Some(Box::new(WalCopy {
+                copy: Library {
+                    path,
+                    id,
+                    default: false,
+                },
+                parent: paths::identity(parent)?,
+                files: view.fingerprints.clone(),
+                bytes,
+            }));
+        }
         if plan.identity != before || paths::free(&root)? == 0 {
             return fail(CHANGED);
         }
-        Ok(plan)
+        Ok((plan, view))
     }
 
     pub(super) fn preview_selection(
@@ -302,14 +387,28 @@ impl Storage {
         root: &Path,
         source: Option<&Connection>,
     ) -> Result<Selection> {
+        self.preview(root, source, None)
+    }
+
+    fn preview(
+        &self,
+        root: &Path,
+        source: Option<&Connection>,
+        approved: Option<&WalCopy>,
+    ) -> Result<Selection> {
+        let read = || {
+            self.preview_closed(root, source, approved)
+                .map(|(plan, _)| plan)
+                .map_err(classify)
+        };
         if self.resolving() && self.record.phase == Phase::Unresolved && source.is_none() {
-            return self.preview_closed(root, None);
+            return read();
         }
         if self.record.phase != Phase::Ready {
             return fail("Pending storage operation / 存储操作尚未完成");
         }
         self.receipts_match(false)?;
-        self.preview_closed(root, source).map_err(|e| {
+        read().map_err(|e| {
             AppError::Other(format!(
                 "Cannot verify library / 无法校验备份库 {}: {e}",
                 root.display()
@@ -322,7 +421,7 @@ impl Storage {
         plan: Selection,
         source: Option<&Connection>,
     ) -> Result<()> {
-        if self.preview_selection(&plan.target.path, source)? != plan {
+        if self.preview(&plan.target.path, source, plan.wal.as_deref())? != plan {
             return fail(REPLACED);
         }
         if self.resolving() {
@@ -336,24 +435,49 @@ impl Storage {
         plan: &Selection,
         source: Option<&Connection>,
     ) -> Result<Connection> {
-        let root = &plan.target.path;
-        if self.preview_closed(root, source)? != *plan {
+        let (mut expected, view) =
+            self.preview_closed(&plan.target.path, source, plan.wal.as_deref())?;
+        if expected != *plan {
             return fail(REPLACED);
         }
-        let mut conn = existing(root)?;
+        let root = &plan.activation().path;
+        let mut conn = if let Some(wal) = expected.wal.take() {
+            // Only here, after confirmation and startup revalidation, may
+            // the new sibling be created. Never open the original for write.
+            fs::create_dir(root)?;
+            paths::check_components(root)?;
+            let (db, _) = transfer::copy_verified(&plan.target.path, root, &view.conn)?;
+            write_new(&root.join(COPYING), wal.copy.id.as_bytes())?;
+            write_new(&root.join(MARKER), wal.copy.id.as_bytes())?;
+            expected.identity = identity(root)?;
+            expected.target.path = root.clone();
+            expected.target.default = false;
+            if self.resolving() {
+                expected.source = expected.target.clone();
+            }
+            db
+        } else {
+            drop(view);
+            existing(root)?
+        };
         conn.busy_timeout(std::time::Duration::ZERO)?;
         conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL;")?;
         if conn.is_readonly(rusqlite::DatabaseName::Main)? {
-            return fail("Read-only database / 数据库只读");
+            return fail(ACCESS);
         }
         // Keep this same exclusive connection through publication and IPC.
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
-            .map_err(|e| AppError::Other(format!("{BUSY}: {e}")))?;
-        if self.inspect(&tx, plan.target.clone(), source.is_none())? != *plan {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?;
+        if self.inspect(&tx, expected.target.clone(), source.is_none())? != expected {
             return fail(REPLACED);
         }
         plan.target.check()?;
+        if let Some(wal) = &plan.wal {
+            wal.copy.check()?;
+            db::repo::set_setting(&tx, KEY, &wal.copy.id)?;
+            if db::repo::get_setting(&tx, KEY)?.as_ref() != Some(&wal.copy.id) {
+                return fail(CHANGED);
+            }
+        }
         probe(&root.join("cas"))?;
         // Activation reuses this verified connection without running startup
         // migrations. Preserve stopped history on the very first open too.
@@ -364,6 +488,14 @@ impl Storage {
         tx.execute("UPDATE folders SET paused=active WHERE paused<>active", [])?;
         tx.commit()?;
         Ok(conn)
+    }
+
+    pub(super) fn publish_selection(&mut self, plan: &Selection) -> Result<()> {
+        self.commit(plan.activation().clone(), Phase::Ready)?;
+        if plan.wal.is_some() {
+            transfer::finish_copy(plan.activation())?;
+        }
+        self.check_receipts()
     }
 
     pub(super) fn resume_selection(
@@ -391,12 +523,11 @@ impl Storage {
             if let Some(conn) = &source {
                 conn.execute_batch("BEGIN IMMEDIATE")?;
             }
-            self.activate(&plan, source.as_ref())
+            self.activate(&plan, source.as_ref()).map_err(classify)
         })();
         let conn = match verified {
             Ok(conn) => {
-                self.commit(plan.target, Phase::Ready)?;
-                self.check_receipts()?;
+                self.publish_selection(&plan)?;
                 conn
             }
             Err(error) => {

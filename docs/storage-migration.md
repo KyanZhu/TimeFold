@@ -5,7 +5,7 @@
 **Settings → Storage** (**设置 → 存储空间**) has two separate actions.
 
 - **Migrate database** (**迁移数据库**) copies the current database, settings, versions and backup files to an independent empty folder. **Move back to default** is a migration.
-- **Select existing database** (**选择已有数据库**) uses a complete, closed library where it already lives. For example, after a reinstall creates an empty library, select the previous custom root containing both `db.sqlite` and `cas/`. Selecting a file, an export folder or `cas/` itself will fail. No data moves between libraries.
+- **Select existing database** (**选择已有数据库**) uses a complete, closed library where it already lives. On Windows, a verified WAL requires separate confirmation to use a recovered copy as described below. For example, after a reinstall creates an empty library, select the previous custom root containing both `db.sqlite` and `cas/`. Selecting a file, an export folder or `cas/` itself will fail.
 
 Wait for saves, scans and restores to finish. Close other instances. Check the original and selected paths, version and folder snapshot counts, notes, latest backup time and previous monitoring state. Counts include retained history that may be hidden in the UI. Preview and cancel leave both libraries untouched. Large libraries require time to verify the referenced content. Confirm to restart. Keep both disks connected and do not change either folder during verification.
 
@@ -21,7 +21,13 @@ On confirmation TimeFold writes a request under `TimeFold/.storage-choice/.stora
 
 ### Compatibility and limits
 
-Selection accepts local libraries tagged by TimeFold with matching database and CAS UUIDs, the current schema including folder points, pins, notes and triggers, and zero SQLite application and user versions. It compares stored schema SQL with an in-memory reference. A version label alone is insufficient. Untagged 0.3.2 libraries cannot be selected directly. Existing default-location upgrades still follow the original adoption path. Close the original installation cleanly before reconnecting. SQLite WAL, SHM and rollback journal sidecars block selection, including stale sidecars. Do not delete them to bypass verification. Recover the consistent set in the original environment.
+Selection accepts local libraries tagged by TimeFold with matching database and CAS UUIDs, the current schema including folder points, pins, notes and triggers, and zero SQLite application and user versions. It compares stored schema SQL with an in-memory reference. A version label alone is insufficient. Untagged 0.3.2 libraries cannot be selected directly. Existing default-location upgrades still follow the original adoption path.
+
+Quit other instances from the tray and close database tools before reconnecting. Hiding a window keeps the connection open. After releasing a lock, choose **Retry preview** (**重新预览**). This reads the folder again and always requires confirmation.
+
+On Windows a closed library with `db.sqlite-wal` can be checked in a temporary directory. Allow space there for the database and logs. Review the history, the original path and the proposed sibling folder `TimeFold-recovered-<UUID>`. **Restart and recover to a copy** (**重启并恢复到副本**) authorizes a full independent copy, including the content store, with a new library ID and paused watches. Even an empty or checkpointed WAL takes this route. Keep the original folder, WAL, SHM and activation records together. If the operation is interrupted, keep partial copies separate and check the active location before starting another operation.
+
+An unverified or incomplete WAL, SHM without WAL, or a rollback journal blocks selection. Other platforms still block all SQLite sidecars. Preserve the complete set and recover a consistent backup in the original environment before retrying. Never remove a sidecar to force selection. See the [Windows regression report](storage-wal-regression.md).
 
 The app checks the database, object hashes, manifests, paths and library identity before writing the confirmed selection. Windows also denies database writers during preview. A single exclusive SQLite connection handles activation. The only intentional data change during activation is pausing monitoring. If interrupted after saving pauses but before publishing the local record, the selected library may stay paused. Check the active location on restart. File identities and checksums detect accidental replacement, not coordinated malicious rewriting or hardware failure. Older builds cannot interpret a selection journal. Keep the matching application and control records.
 

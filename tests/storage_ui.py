@@ -17,7 +17,9 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
     case 'plugin:dialog|open': return window.pick;
     case 'preview_library':
       if (args.chosen !== target.path) throw 'Missing db.sqlite';
+      if (window.fail) throw window.fail;
       return {source, target, versions:3, points:3, notes:7, folders:2, watching:1,
+        wal:window.wal ? {copy:{path:'E:\\TimeFold\\TimeFold-recovered-example'},bytes:12345678} : undefined,
         latest:1798372800000, recovery:['offline','conflict'].includes(window.mode),
         conflict:window.mode==='conflict' ? {generations:[2,2]} : undefined, digest:'approved', identity:['original']};
     case 'storage_ready':
@@ -98,8 +100,22 @@ def verify(browser, zh):
                 cancel.click()
                 expect(dialog).to_have_count(0)
                 assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
+                page.evaluate("window.fail='storageLocked'")
                 pick.click()
-                confirm.click()
+                expect(page.get_by_text("系统托盘" if zh else "system tray", exact=False)).to_be_visible()
+                page.evaluate("window.fail=null; window.wal=true; window.pick=null")
+                page.get_by_role("button", name="重新预览" if zh else "Retry preview").click()
+                page.evaluate("window.pick=window.libraryRoot")
+                expect(dialog).to_contain_text("TimeFold-recovered-example")
+                expect(dialog).to_contain_text("13 MB")
+                expect(dialog).to_contain_text("保留原库及日志" if zh else "logs stay intact")
+                recover = dialog.get_by_role("button", name="重启并恢复到副本" if zh else "Restart and recover to a copy")
+                expect(recover).to_be_in_viewport()
+                cancel.click()
+                assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
+                pick.click()
+                recover.click()
+                assert page.evaluate("calls.find(c=>c.cmd==='select_library').args.plan.wal.copy.path.endsWith('TimeFold-recovered-example')")
                 assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.conflict.generations)") == [[2, 2]]
             else:
                 expect(dialog).to_contain_text("离线" if zh else "offline")

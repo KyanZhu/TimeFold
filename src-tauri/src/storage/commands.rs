@@ -15,7 +15,7 @@ impl Notice {
         Self {
             selection: true,
             source: plan.source.path.clone(),
-            target: plan.target.path.clone(),
+            target: plan.activation().path.clone(),
             error: None,
         }
     }
@@ -180,6 +180,26 @@ pub async fn select_library(app: AppHandle, plan: Selection) -> Response<()> {
     .map_err(|e| e.to_string())??;
     restart_app(app);
     Ok(())
+}
+
+// Tauri ends App::run with process::exit. Arc clones held by the supervisor
+// and health monitor also prevent a normal last-drop of the SQLite handle.
+// Never block the event loop on an IPC call or interrupt a transaction.
+#[cfg(windows)]
+pub(super) fn close_on_exit<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if let Ok(mut supervisor) = state.supervisor.try_lock() {
+        supervisor.stop_all();
+    }
+    if let Ok(mut db) = state.db.try_lock() {
+        if db.is_autocommit() {
+            if let Ok(empty) = Connection::open_in_memory() {
+                drop(std::mem::replace(&mut *db, empty));
+            }
+        }
+    };
 }
 
 fn restart_app(app: AppHandle) {

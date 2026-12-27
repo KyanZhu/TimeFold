@@ -197,8 +197,7 @@ impl Storage {
             }
         };
         let notice = Notice::selection(&plan);
-        pending.commit(plan.target, Phase::Ready)?;
-        pending.check_receipts()?;
+        pending.publish_selection(&plan)?;
         Ok((pending, conn, Some(notice)))
     }
 }

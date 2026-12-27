@@ -26,7 +26,12 @@ fn collect(base: &Path, rel: &Path, out: &mut Inventory) -> Result<()> {
                 "db.sqlite-journal",
             ]
             .iter()
-            .any(|name| path == Path::new(name))
+            .any(|name| {
+                let expected = Path::new(name);
+                path == expected
+                    || (cfg!(windows)
+                        && path.as_os_str().eq_ignore_ascii_case(expected.as_os_str()))
+            })
         {
             continue;
         }
@@ -291,23 +296,7 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
     // Never use SQLite CREATE for a destination or copy live WAL/SHM files.
     // The caller holds BEGIN IMMEDIATE on a separate connection until publish.
     let reader = existing(base)?;
-    let files = inventory(base)?;
-    fs::File::create_new(target.join("db.sqlite"))?;
-    let mut writer = existing(target)?;
-    {
-        let backup = Backup::new(&reader, &mut writer)?;
-        if !matches!(backup.step(-1)?, StepResult::Done) {
-            return fail("SQLite busy / 数据库正忙");
-        }
-    }
-    drop(writer);
-    copy(base, target, &files)?;
-    let dest = existing(target)?;
-    if database_hash(&reader)? != database_hash(&dest)? {
-        return fail("SQLite copies differ / 数据库副本不一致");
-    }
-    check_references(&dest, target, false)?;
-    dest.execute_batch("PRAGMA synchronous=FULL;")?;
+    let (dest, files) = copy_verified(base, target, &reader)?;
     // A standalone copy must not look selectable before the controller
     // publishes it, even if a reinstall later loses the old journal.
     write_new(&target.join(COPYING), plan.id.as_bytes())?;
@@ -339,4 +328,31 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
         return fail(CHANGED);
     }
     plan.library().open()
+}
+
+// The reader is either pinned by the migration transaction or a private
+// SQLite snapshot of a guarded, closed library. No source sidecars are moved.
+pub(super) fn copy_verified(
+    base: &Path,
+    target: &Path,
+    reader: &Connection,
+) -> Result<(Connection, Inventory)> {
+    let files = inventory(base)?;
+    fs::File::create_new(target.join("db.sqlite"))?;
+    let mut writer = existing(target)?;
+    {
+        let backup = Backup::new(reader, &mut writer)?;
+        if !matches!(backup.step(-1)?, StepResult::Done) {
+            return fail("SQLite busy / 数据库正忙");
+        }
+    }
+    drop(writer);
+    copy(base, target, &files)?;
+    let dest = existing(target)?;
+    if database_hash(reader)? != database_hash(&dest)? {
+        return fail("SQLite copies differ / 数据库副本不一致");
+    }
+    check_references(&dest, target, false)?;
+    dest.execute_batch("PRAGMA synchronous=FULL;")?;
+    Ok((dest, files))
 }

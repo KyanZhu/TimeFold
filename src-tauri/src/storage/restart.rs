@@ -71,9 +71,11 @@ pub(crate) fn run<R: tauri::Runtime>(builder: tauri::Builder<R>, context: tauri:
     match build(builder, context) {
         Ok((app, startup, _owner)) => {
             let mut startup = Some(startup);
-            app.run(move |_, event| {
+            app.run(move |handle, event| {
                 if matches!(event, tauri::RunEvent::Ready) {
                     startup.take();
+                } else if matches!(event, tauri::RunEvent::Exit) {
+                    super::commands::close_on_exit(handle);
                 }
             });
         }

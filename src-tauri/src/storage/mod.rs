@@ -366,7 +366,7 @@ impl Storage {
                         continue;
                     }
                     (Phase::Ready, Some(Phase::Selecting(plan)))
-                        if plan.target == next.active && next.preserve_history =>
+                        if plan.activation() == &next.active && next.preserve_history =>
                     {
                         ()
                     }
@@ -401,7 +401,7 @@ impl Storage {
                         ..
                     }) => {
                         plan.source == *active
-                            && plan.target == next.active
+                            && plan.activation() == &next.active
                             && next.phase == Phase::Ready
                             && next.preserve_history
                     }
@@ -707,7 +707,7 @@ impl Storage {
             .map_err(|e| AppError::Other(format!("{} — {e}", active.path.display())))?;
         // The journal may have been published just before an interrupted
         // migration exited. Only its committed destination can finish the copy.
-        if storage.history.len() > 1 {
+        if storage.history.len() > 1 || storage.origins.is_some() {
             transfer::finish_copy(active)?;
         }
         if active.path != storage.default {

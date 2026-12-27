@@ -1,0 +1,420 @@
+use super::*;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const MODE: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_MODE";
+const LIB: &str = "TIMEFOLD_SYNTHETIC_JOURNAL_PATH";
+
+fn writer(root: &Path, mode: &str) -> Command {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--exact",
+        "storage::return_tests::journal_tests::writer_process",
+        "--nocapture",
+    ])
+    .env(MODE, mode)
+    .env(LIB, root);
+    cmd
+}
+
+#[test]
+fn writer_process() {
+    let Ok(mode) = std::env::var(MODE) else {
+        return;
+    };
+    let root = PathBuf::from(std::env::var_os(LIB).unwrap());
+    let db = existing(&root).unwrap();
+    if mode == "rollback" {
+        db.execute_batch("PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE;")
+            .unwrap();
+        repo::set_setting(&db, "test", "uncommitted").unwrap();
+        std::process::exit(0)
+    }
+    if mode == "wal-only" {
+        db.execute_batch("PRAGMA locking_mode=EXCLUSIVE;").unwrap();
+    }
+    db.execute_batch("PRAGMA wal_autocheckpoint=0; BEGIN IMMEDIATE; COMMIT")
+        .unwrap();
+    if mode == "empty" {
+        std::process::exit(0)
+    }
+    if mode == "hold" {
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        fs::write(root.parent().unwrap().join("ready"), b"").unwrap();
+        std::io::stdin().read_line(&mut String::new()).unwrap();
+        return;
+    }
+    repo::set_setting(&db, "test", "committed").unwrap();
+    match mode.as_str() {
+        "closed" => return,
+        "checkpoint" => {
+            let (busy, frames, copied): (i64, i64, i64) = db
+                .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .unwrap();
+            assert!(busy == 0 && frames > 0 && frames == copied);
+        }
+        "abrupt" | "wal-only" => (),
+        "history" => {
+            let watched = root.parent().unwrap().join("watched");
+            fs::create_dir(&watched).unwrap();
+            let add = |path: &Path| {
+                repo::insert_folder(&db, path.to_str().unwrap(), "folder", &Default::default())
+                    .unwrap()
+                    .id
+            };
+            let id = add(&watched);
+            let stopped = add(&watched.with_file_name("stopped"));
+            repo::stop_watching(&db, stopped).unwrap();
+            let deleted = add(&watched.with_file_name("deleted"));
+            db.execute("UPDATE folders SET deleted_at=1 WHERE id=?", [deleted])
+                .unwrap();
+            let cas = CasStore::new(root.join("cas"));
+            let file = repo::upsert_file(&db, id, "test.bin", false, None, 0).unwrap();
+            let bytes = b"history\x00\xff";
+            fs::write(watched.join("test.bin"), bytes).unwrap();
+            let hash = cas.put_with_compression(bytes, true).unwrap();
+            repo::increment_cas_ref(&db, &hash, bytes.len() as i64).unwrap();
+            repo::insert_snapshot(&db, file.id, &hash, bytes.len() as i64, 0, "manual").unwrap();
+            folder::capture_manual(&db, &cas, id, Some("point note"))
+                .unwrap()
+                .unwrap();
+            db.execute_batch(
+                "UPDATE files SET note='file note'; UPDATE snapshots SET note='version note'",
+            )
+            .unwrap();
+            db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            repo::set_setting(&db, "test", "uncommitted").unwrap();
+        }
+        "spilled" => {
+            db.execute_batch("PRAGMA cache_size=2; BEGIN IMMEDIATE;")
+                .unwrap();
+            repo::set_setting(&db, "test", &"x".repeat(512 * 1024)).unwrap();
+        }
+        _ => panic!(),
+    }
+    std::process::exit(0)
+}
+
+#[test]
+fn isolated_exit() {
+    for mode in ["closed", "empty", "checkpoint", "abrupt", "wal-only"] {
+        let (_tmp, local, old, new) = dual();
+        assert!(writer(&new, mode).status().unwrap().success());
+        let lengths = ["db.sqlite-wal", "db.sqlite-shm"]
+            .map(|name| fs::metadata(new.join(name)).ok().map(|m| m.len()));
+        let before = contents(&local);
+        let mut s = conflict(&local, &old);
+        let plan = s.preview_selection(&new, None).unwrap();
+        println!("SQLite {} {mode} {lengths:?}", rusqlite::version());
+        assert_eq!(lengths[0].is_none(), mode == "closed");
+        assert_eq!(lengths[0] == Some(0), mode == "empty");
+        assert_eq!(lengths[1].is_none(), matches!(mode, "closed" | "wal-only"));
+        assert_eq!(plan.activation().path == new, mode == "closed");
+        assert_eq!(before, contents(&local));
+        let original = contents(&new);
+        let target = plan.activation().clone();
+        s.queue_selection(plan, None).unwrap();
+        for _ in 0..2 {
+            let (active, db, _) = Storage::discover(&old, &local).unwrap();
+            assert_eq!(active.record.active, target);
+            assert_eq!(
+                repo::get_setting(&db, "test").unwrap().is_some(),
+                mode != "empty"
+            );
+            if mode != "closed" {
+                assert_eq!(original, contents(&new));
+            }
+        }
+    }
+}
+
+#[test]
+fn committed_history_in_both_directions() {
+    for legacy in [false, true] {
+        let (_tmp, local, old, new) = dual();
+        let (chosen, other) = if legacy { (&old, &new) } else { (&new, &old) };
+        let main = fs::read(chosen.join("db.sqlite")).unwrap();
+        assert!(writer(chosen, "history").status().unwrap().success());
+        assert_eq!(main, fs::read(chosen.join("db.sqlite")).unwrap());
+        let before = contents(&local);
+        let mut s = conflict(&local, &old);
+        drop(s.preview_selection(chosen, None).unwrap());
+        let plan = s.preview_selection(chosen, None).unwrap();
+        let summary = serde_json::to_value(&plan).unwrap();
+        assert_eq!(summary["versions"], 1);
+        assert_eq!(summary["points"], 1);
+        assert_eq!(summary["notes"], 3);
+        assert_eq!(summary["watching"], 1);
+        assert_eq!(before, contents(&local));
+        let originals = (contents(chosen), contents(other));
+        let target = plan.activation().clone();
+        assert_ne!(&target.path, chosen);
+        s.queue_selection(serde_json::from_value(summary).unwrap(), None)
+            .unwrap();
+        assert!(!target.path.exists());
+        for pass in 0..3 {
+            let (mut active, db, notice) = Storage::discover(&old, &local).unwrap();
+            assert_eq!(active.record.active, target);
+            assert_eq!(notice.is_some(), pass == 0);
+            assert_eq!(
+                repo::get_setting(&db, "test").unwrap().as_deref(),
+                Some("committed")
+            );
+            let folders = repo::monitored_folders(&db).unwrap();
+            assert_eq!(folders.len(), 1);
+            assert!(folders[0].paused);
+            assert_eq!(db.query_row("SELECT count(*) FROM folders WHERE active=0 AND paused=0 AND deleted_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+            let id = folders[0].id;
+            let file = &repo::list_files(&db, id, false).unwrap()[0];
+            assert_eq!(file.note.as_deref(), Some("file note"));
+            let snap = &repo::list_snapshots(&db, file.id).unwrap()[0];
+            assert_eq!(snap.note.as_deref(), Some("version note"));
+            let cas = CasStore::managed(target.clone());
+            assert_eq!(
+                cas.get_verified(&snap.content_hash).unwrap(),
+                b"history\x00\xff"
+            );
+            let timeline = serde_json::to_value(folder::timeline(&db, &cas, id).unwrap()).unwrap();
+            assert_eq!(timeline["points"][0]["note"], "point note");
+            let out = local.join(format!("restore-{pass}"));
+            fs::create_dir(&out).unwrap();
+            let req = folder::Request {
+                folder_id: id,
+                point_id: timeline["points"][0]["id"].as_i64().unwrap(),
+                destination: Some(out.to_str().unwrap().into()),
+            };
+            let preview = folder::preview(&db, &cas, &req).unwrap();
+            folder::restore(&db, &cas, &req, &preview.token, false).unwrap();
+            assert_eq!(fs::read(out.join("test.bin")).unwrap(), b"history\x00\xff");
+            assert_eq!(originals, (contents(chosen), contents(other)));
+            if pass == 2 {
+                let back = active.preview_selection(other, Some(&db)).unwrap();
+                active.queue_selection(back, Some(&db)).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            let (active, _, _) = Storage::discover(&old, &local).unwrap();
+            assert_eq!(active.record.active.path, *other);
+            assert_eq!(originals.0, contents(chosen));
+        }
+    }
+}
+
+#[test]
+fn external_writer_release_and_retry() {
+    let (_tmp, local, old, new) = dual();
+    let mut s = conflict(&local, &old);
+    let mut child = writer(&new, "hold").stdin(Stdio::piped()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !new.parent().unwrap().join("ready").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // SQLite holds byte-range locks on SHM. Do not try to read through them.
+    let before = (contents(&old), fs::read(new.join("db.sqlite")).unwrap());
+    assert_eq!(
+        select::conflict_error(s.preview_selection(&new, None).unwrap_err()),
+        "storageLocked"
+    );
+    assert_eq!(
+        before,
+        (contents(&old), fs::read(new.join("db.sqlite")).unwrap())
+    );
+    assert!(!choice_dir(&new).exists());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    let plan = s.preview_selection(&new, None).unwrap();
+    assert_eq!(plan.activation().path, new);
+    s.queue_selection(plan, None).unwrap();
+    assert_eq!(
+        Storage::discover(&old, &local)
+            .unwrap()
+            .0
+            .record
+            .active
+            .path,
+        new
+    );
+}
+
+#[test]
+fn ambiguous_journals_permissions_and_damage_do_not_write() {
+    for mode in [
+        "rollback",
+        "spilled",
+        "orphan",
+        "readonly",
+        "corrupt",
+        "truncated",
+        "damaged",
+        "mixed-index",
+        "missing-cas",
+    ] {
+        let (_tmp, local, old, new) = dual();
+        let s = conflict(&local, &old);
+        let db = new.join("db.sqlite");
+        let wal = new.join("db.sqlite-wal");
+        let key = match mode {
+            "readonly" => {
+                let mut p = fs::metadata(&db).unwrap().permissions();
+                p.set_readonly(true);
+                fs::set_permissions(&db, p).unwrap();
+                "storageAccessDenied"
+            }
+            "corrupt" => {
+                fs::write(&db, b"broken").unwrap();
+                "storageDatabaseInvalid"
+            }
+            "rollback" => {
+                assert!(writer(&new, mode).status().unwrap().success());
+                assert!(new.join("db.sqlite-journal").metadata().unwrap().len() > 0);
+                "storageRollbackJournal"
+            }
+            "missing-cas" => {
+                assert!(writer(&new, "history").status().unwrap().success());
+                let shard = fs::read_dir(new.join("cas"))
+                    .unwrap()
+                    .flatten()
+                    .find(|p| p.path().is_dir())
+                    .unwrap();
+                fs::rename(shard.path(), local.join("offline")).unwrap();
+                "storageVerificationFailed"
+            }
+            _ => {
+                assert!(
+                    writer(&new, if mode == "spilled" { mode } else { "abrupt" })
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                match mode {
+                    "mixed-index" => {
+                        let index = new.join("db.sqlite-shm");
+                        let mut bytes = fs::read(&index).unwrap();
+                        bytes[32] ^= 1;
+                        bytes[80] ^= 1;
+                        fs::write(&index, bytes).unwrap();
+                    }
+                    "orphan" => fs::rename(&wal, local.join("offline-wal")).unwrap(),
+                    "truncated" => fs::File::options()
+                        .write(true)
+                        .open(&wal)
+                        .unwrap()
+                        .set_len(0)
+                        .unwrap(),
+                    "damaged" => {
+                        let mut data = fs::read(&wal).unwrap();
+                        *data.last_mut().unwrap() ^= 1;
+                        fs::write(&wal, data).unwrap();
+                    }
+                    _ => assert!(wal.metadata().unwrap().len() > 100_000),
+                }
+                if mode == "orphan" {
+                    "storageWalMissing"
+                } else {
+                    "storageWalUnverified"
+                }
+            }
+        };
+        let before = contents(&local);
+        let error = s.preview_selection(&new, None).unwrap_err();
+        println!("{mode} {error}");
+        assert_eq!(select::conflict_error(error), key, "{mode}");
+        assert_eq!(before, contents(&local));
+    }
+}
+
+#[test]
+fn custom_migration_wal_is_selectable_from_settings() {
+    let (_tmp, local, old) = sandbox();
+    let new = local.join("TimeFold/data");
+    let custom = local.join("custom");
+    fs::create_dir(&custom).unwrap();
+    let (mut original, db, _) = Storage::start(&old).unwrap();
+    let plan = original.plan(&db, Some(custom.clone())).unwrap();
+    original.queue(&db, plan).unwrap();
+    drop(db);
+    drop(Storage::start(&old).unwrap());
+    drop(Storage::start(&new).unwrap());
+    assert!(writer(&custom, "abrupt").status().unwrap().success());
+    let before = contents(&custom);
+    let mut pending = conflict(&local, &old);
+    let clean = pending.preview_selection(&new, None).unwrap();
+    pending.queue_selection(clean, None).unwrap();
+    let (mut active, db, _) = Storage::discover(&old, &local).unwrap();
+    let plan = active.preview_selection(&custom, Some(&db)).unwrap();
+    let target = plan.activation().clone();
+    active.queue_selection(plan, Some(&db)).unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let (active, db, _) = Storage::discover(&old, &local).unwrap();
+        assert_eq!(active.record.active, target);
+        assert_eq!(
+            repo::get_setting(&db, "test").unwrap().as_deref(),
+            Some("committed")
+        );
+        assert_eq!(before, contents(&custom));
+    }
+}
+
+#[test]
+fn committed_wal_change_invalidates_preview() {
+    let (_tmp, local, old, new) = dual();
+    assert!(writer(&new, "abrupt").status().unwrap().success());
+    let mut s = conflict(&local, &old);
+    let stale = s.preview_selection(&new, None).unwrap();
+    let main = fs::read(new.join("db.sqlite")).unwrap();
+    assert!(writer(&new, "history").status().unwrap().success());
+    assert_eq!(main, fs::read(new.join("db.sqlite")).unwrap());
+    let before = contents(&local);
+    assert_eq!(
+        select::conflict_error(s.queue_selection(stale, None).unwrap_err()),
+        "storageSelectionChanged"
+    );
+    let renewed = s.preview_selection(&new, None).unwrap();
+    assert_eq!(serde_json::to_value(renewed).unwrap()["notes"], 3);
+    assert_eq!(before, contents(&local));
+}
+
+#[test]
+fn changing_only_index_or_copy_path_invalidates_consent() {
+    for queued in [false, true] {
+        let (_tmp, local, old, new) = dual();
+        assert!(writer(&new, "abrupt").status().unwrap().success());
+        let mut s = conflict(&local, &old);
+        let plan = s.preview_selection(&new, None).unwrap();
+        let dest = plan.activation().path.clone();
+        let mut forged = serde_json::to_value(&plan).unwrap();
+        forged["wal"]["copy"]["path"] = serde_json::to_value(&old).unwrap();
+        assert!(s
+            .queue_selection(serde_json::from_value(forged).unwrap(), None)
+            .is_err());
+        if queued {
+            s.queue_selection(plan.clone(), None).unwrap();
+        }
+        let index = new.join("db.sqlite-shm");
+        let mut data = fs::read(&index).unwrap();
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(&index, data).unwrap();
+        let before = (contents(&old), contents(&new));
+        if queued {
+            let err = Storage::discover(&old, &local).err().unwrap().to_string();
+            assert!(
+                err.starts_with("storageConflict:storageSelectionChanged"),
+                "{err}"
+            );
+            assert!(Storage::discover(&old, &local).is_err());
+        } else {
+            assert_eq!(
+                select::conflict_error(s.queue_selection(plan, None).unwrap_err()),
+                "storageSelectionChanged"
+            );
+            assert!(!choice_dir(&new).exists());
+        }
+        assert_eq!(before, (contents(&old), contents(&new)));
+        assert!(!receipts(&choice_dir(&new)).exists());
+        assert!(!dest.exists());
+    }
+}

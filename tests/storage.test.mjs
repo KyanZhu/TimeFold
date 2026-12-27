@@ -59,6 +59,20 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     assert.match(choice, language === 'zh-CN' ? /数据库被占用/ : /database is busy/);
     assert.doesNotMatch(choice, /storageConflict|storageLocked|ZFileTimeMachine|original path is offline|原路径离线/);
     assert.doesNotMatch(choice, language === 'zh-CN' ? /conflicting backup/i : /备份/);
+    for (const [key, zh, en] of [
+      ['storageLocked', '系统托盘', 'system tray'],
+      ['storageAccessDenied', '读写权限', 'permissions'],
+      ['storageCopySpace', '释放空间', 'Free up space'],
+      ['storageWalUnverified', 'WAL 日志', 'full WAL'],
+      ['storageWalMissing', '缺少 WAL', 'without its WAL'],
+      ['storageDatabaseInvalid', 'SQLite 数据库校验失败', 'SQLite could not verify'],
+      ['storageRollbackJournal', '回滚日志', 'rollback journal'],
+      ['storageSelectionChanged', '重新预览', 'Preview the library again'],
+    ]) {
+      const problem = render({ failure: 'storageConflict:' + key });
+      assert.ok(problem.includes(language === 'zh-CN' ? zh : en));
+      assert.ok(!problem.includes(key));
+    }
     const selected = render({ notice: { ...plan, selection: true, error: null } });
     assert.match(selected, language === 'zh-CN' ? /监控已全部暂停/ : /All watches are paused/);
     assert.ok(selected.includes('历史 {0} &amp; data'));

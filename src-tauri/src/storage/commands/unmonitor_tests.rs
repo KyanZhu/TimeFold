@@ -18,6 +18,68 @@ fn start(base: &Path) -> tauri::App<MockRuntime> {
     app
 }
 
+#[cfg(windows)]
+#[test]
+fn exit_event_closes_shared_database_before_process_exit() {
+    use tauri::WebviewWindowBuilder;
+    const ROOT: &str = "TIMEFOLD_MOCK_EXIT_ROOT";
+    const FIXED: &str = "TIMEFOLD_MOCK_EXIT_HOOK";
+    if let Some(path) = std::env::var_os(ROOT) {
+        let root = PathBuf::from(path);
+        let mut context = mock_context(noop_assets());
+        context.config_mut().identifier = format!("test.timefold.{}", new_id());
+        let builder = mock_builder().setup(move |app| {
+            let (storage, conn, _) = Storage::start(&root)?;
+            start_monitoring(app.handle(), storage, conn, None)?;
+            let state = app.state::<AppState>();
+            repo::set_setting(&state.db.lock().unwrap(), "test", "saved")?;
+            let window = WebviewWindowBuilder::new(app, "test", Default::default()).build()?;
+            window.hide()?;
+            assert!(root.join("db.sqlite-wal").exists());
+            use std::os::windows::fs::OpenOptionsExt;
+            let err = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(root.join("db.sqlite"))
+                .unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(32));
+            window.close()?;
+            Ok(())
+        });
+        if std::env::var_os(FIXED).is_some() {
+            restart::run(builder, context);
+        } else {
+            builder.build(context).unwrap().run(|_, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    std::process::exit(0);
+                }
+            });
+        }
+        std::process::exit(0);
+    }
+    for fixed in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = ignore::strip_verbatim(tmp.path().canonicalize().unwrap()).join("library");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "--exact",
+            "storage::commands::unmonitor_tests::exit_event_closes_shared_database_before_process_exit",
+            "--nocapture",
+        ]).env(ROOT, &root);
+        if fixed {
+            child.env(FIXED, "1");
+        }
+        assert!(child.status().unwrap().success());
+        assert_eq!(root.join("db.sqlite-wal").exists(), !fixed);
+        assert_eq!(root.join("db.sqlite-shm").exists(), !fixed);
+        let db = existing(&root).unwrap();
+        assert_eq!(
+            repo::get_setting(&db, "test").unwrap().as_deref(),
+            Some("saved")
+        );
+    }
+}
+
 fn last_point(db: &Connection, id: i64) -> i64 {
     db.query_row(
         "SELECT COALESCE(MAX(id),0) FROM folder_points WHERE folder_id=?",

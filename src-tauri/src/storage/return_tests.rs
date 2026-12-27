@@ -1,6 +1,9 @@
 use super::*;
 use crate::{db::repo, snapshot::folder, store::cas::CasStore};
 
+#[cfg(windows)]
+mod journal_tests;
+
 fn sandbox() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let local = ignore::strip_verbatim(dir.path().canonicalize().unwrap())
@@ -700,7 +703,7 @@ fn conflict_missing_identity_copy_and_wrong_control_records_fail_closed() {
     fs::write(new.join("db.sqlite-wal"), b"pending").unwrap();
     let before = contents(&local);
     let err = s.preview_selection(&new, None).unwrap_err();
-    assert_eq!(select::conflict_error(err), "storageLocked");
+    assert_eq!(select::conflict_error(err), "storageWalUnverified");
     assert_eq!(contents(&local), before);
     fs::remove_file(new.join("db.sqlite-wal")).unwrap();
     let select = s.preview_selection(&new, None).unwrap();
