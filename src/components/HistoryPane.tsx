@@ -338,7 +338,7 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
   );
 
   const fileNote = file.note ? (
-    <div className="mx-5 mb-3 px-3 py-2 rounded-lg bg-foreground/[0.04] shadow-[inset_0_0_0_1px_hsl(var(--line))] text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap selectable">
+    <div className="mx-5 mb-2 px-3 py-1 max-h-12 overflow-auto break-words rounded-lg bg-foreground/[0.04] shadow-[inset_0_0_0_1px_hsl(var(--line))] text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap selectable">
       {file.note}
     </div>
   ) : null;
@@ -504,13 +504,13 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
   const preview = (
     <div className="flex-1 min-h-0 flex flex-col px-4 pb-4">
       {previewHeader}
-      <div className="flex-1 min-h-0" key={`${file.id}-${selected?.id ?? 'none'}`}>
+      <div className="flex-1 min-h-0 overflow-auto" key={`${file.id}-${selected?.id ?? 'none'}`}>
         {!selected ? (
           <div className="h-full rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))]" />
         ) : isImage ? (
           <ImagePreview snapshot={selected} current={current} name={name} />
         ) : diff ? (
-          <div className="h-full animate-fade-in">
+          <div className="h-full min-h-16 animate-fade-in [&>div]:py-0">
             <DiffViewer diff={diff} fill whole={whole} sizeBefore={file.isBinary ? current?.sizeBytes : undefined} sizeAfter={file.isBinary ? selected.sizeBytes : undefined} />
           </div>
         ) : (
@@ -542,11 +542,11 @@ export function HistoryPane({ file, folderPath }: { file: FileEntry; folderPath:
       {header}
       {fileNote}
       <div className={`flex-1 min-h-0 flex ${wide ? 'flex-row' : 'flex-col'} border-t border-[hsl(var(--line))]`}>
-        <div className={`flex flex-col min-h-0 pt-3 ${wide ? 'w-[320px] shrink-0 border-r border-[hsl(var(--line))]' : 'h-[44%] min-h-[200px] shrink-0 border-b border-[hsl(var(--line))]'}`}>
+        <div className={`flex flex-col min-h-0 pt-3 ${wide ? 'w-[320px] shrink-0 border-r border-[hsl(var(--line))]' : 'h-[44%] border-b border-[hsl(var(--line))]'}`}>
           {listToolbar}
           {list}
         </div>
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col pt-2">
+        <div className="flex-1 min-w-0 min-h-44 flex flex-col pt-2">
           {preview}
         </div>
       </div>

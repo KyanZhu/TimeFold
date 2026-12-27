@@ -59,13 +59,15 @@ function SavedDiff({ folderId, node, path }: { folderId: number; node: HistoryNo
   return <div className="px-4 pb-3 min-w-0">
     <p className="text-xs font-medium my-2 break-all">{path}</p>
     {missing || diff.error ? <p className="text-xs text-negative">{tr('historyMissing')}</p>
-      : diff.data ? <DiffViewer diff={diff.data} /> : <p className="text-xs text-faint">{tr('folderVerifying')}</p>}
+      : diff.data ? <DiffViewer diff={diff.data} emptyLabel={tr('noChange')} /> : <p className="text-xs text-faint">{tr('folderVerifying')}</p>}
   </div>;
 }
 
 interface Pending { request: FolderRequest; point: FolderPoint; plan: FolderPreview }
 
-export function FolderTimeline({ folderId }: { folderId: number }) {
+export function FolderTimeline({ folderId, capturedId, onCaptureHandled }: {
+  folderId: number; capturedId?: number; onCaptureHandled: () => void;
+}) {
   const client = useQueryClient();
   const history = useQuery({ queryKey: ['folder-timeline', folderId], queryFn: () => timeline(folderId), staleTime: 0 });
   const nodes = useMemo(() => historyNodes(history.data), [history.data]);
@@ -77,12 +79,16 @@ export function FolderTimeline({ folderId }: { folderId: number }) {
   const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<{ path: string; rollback: string | null }>();
   const [changesOnly, setChangesOnly] = useState(false);
-  const index = Math.max(0, nodes.findIndex(n => n.key === selected));
+  // Follow a manual capture once, even if a newer watcher event arrived first.
+  const target = capturedId != null && !busy && !pending ? `folder-${capturedId}` : undefined;
+  const index = Math.max(0, nodes.findIndex(n => n.key === (target ?? selected)));
   const node = nodes[index];
   useEffect(() => {
     // Keep an open record stable when the watcher publishes newer entries.
-    if (!history.isFetching && node && node.key !== selected) setSelected(node.key);
-  }, [history.isFetching, node, selected]);
+    if (history.isFetching) return;
+    if (node && node.key !== selected) setSelected(node.key);
+    if (target) onCaptureHandled();
+  }, [history.isFetching, node, selected, target, onCaptureHandled]);
   const point = node?.scope === 'folder' ? node.record : undefined;
   const entries = useMemo(() => historyRows(nodes, index), [nodes, index]);
   const changed = entries.filter(e => e.kind !== 'unchanged');
@@ -133,7 +139,7 @@ export function FolderTimeline({ folderId }: { folderId: number }) {
         <Button size="sm" onClick={() => setResult(undefined)}>{tr('close')}</Button>
       </div>}
     </div>
-    {history.isLoading ? <p className="m-auto">{tr('folderVerifying')}</p>
+    {history.isLoading || (target && history.isFetching) ? <p className="m-auto">{tr('folderVerifying')}</p>
       : !node ? <p className="m-auto max-w-xs text-center text-muted-foreground">{tr('folderEmpty')}</p>
       : <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col">

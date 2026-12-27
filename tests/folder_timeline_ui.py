@@ -237,6 +237,118 @@ def run(page):
     print("PASS manual note prompts, context menu, blank, cancellation, automatic event, editing, failure")
 
 
+def capture_selection(browser, timing):
+    page = browser.new_page(viewport={"width": 900, "height": 600}, reduced_motion="reduce")
+    page.route("**/*", serve)
+    page.add_init_script(MOCK + """
+        const invoke = __TAURI_INTERNALS__.invoke;
+        const stamp = points[0].createdAt;
+        window.publishPoint = () => {
+          points.unshift({...points[0], id:10, createdAt:points[0].createdAt + 2, source:'change'});
+          callbacks['folder:point']({payload:1});
+        };
+        __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+          if (cmd === 'capture_folder') await new Promise(resolve => window.finishCapture = resolve);
+          const result = await invoke(cmd, args);
+          if (cmd === 'folder_timeline' && window.holdRead) {
+            window.holdRead = false;
+            await new Promise(resolve => window.finishRead = resolve);
+          }
+          if (cmd === 'folder_timeline' && points.length > 4) {
+            // A newer file event, then a tie across independent IDs and scopes.
+            result.files[0].createdAt = stamp + 1;
+            result.files[1].createdAt = stamp;
+            result.files[1].id = 9;
+          }
+          return result;
+        };
+    """)
+    page.goto("https://fixture.invalid/folder/1")
+    timeline = page.locator('[data-value="timeline"]')
+    rail = page.locator("[data-folder-rail]")
+    active = rail.locator('[aria-current="true"]')
+    if timing == "cold":
+        page.evaluate("window.holdRead = true")
+    else:
+        timeline.click()
+        expect(active).to_have_attribute("data-node", "folder-8")
+        page.locator('[data-value="files"]').click()
+    page.get_by_role("button", name="Folder snapshot", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("textarea").fill("  checkpoint  ")
+    dialog.get_by_text("Create snapshot").click()
+    page.wait_for_function("!!window.finishCapture")
+    if timing == "cold":
+        timeline.click()
+        page.wait_for_function("!!window.finishRead")
+    elif timing == "during":
+        timeline.click()
+        expect(active).to_have_attribute("data-node", "folder-8")
+    page.evaluate("finishCapture()")
+    expect(page.get_by_text("Folder snapshot saved.", exact=True)).to_be_visible()
+    if timing == "cold":
+        page.evaluate("finishRead()")
+    elif timing == "after":
+        timeline.click()
+    expect(active).to_have_attribute("data-node", "folder-9")
+    expect(page.get_by_text("checkpoint", exact=True)).to_be_visible()
+    expect(rail.get_by_role("slider")).to_have_value("1")
+    rail.locator('[data-node="file-9"]').click()
+    expect(page.get_by_text("revision 9", exact=False)).to_be_visible()
+    expect(page.get_by_text("Preview in place", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Preview export to empty folder", exact=True)).to_have_count(0)
+    page.evaluate("publishPoint()")
+    expect(rail.get_by_role("slider")).to_have_value("4")
+    expect(active).to_have_attribute("data-node", "file-9")
+    page.locator('[data-value="files"]').click()
+    timeline.click()
+    expect(active).to_have_attribute("data-node", "folder-10")
+    page.close()
+    print("PASS one-shot manual folder selection", timing)
+
+
+def legacy_selection(browser):
+    page = browser.new_page(viewport={"width": 900, "height": 600}, reduced_motion="reduce")
+    page.route("**/*", serve)
+    page.add_init_script(MOCK + """
+        const invoke = __TAURI_INTERNALS__.invoke;
+        __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+          const result = await invoke(cmd, args);
+          if (cmd === 'list_files') result[0].note = 'long note '.repeat(400);
+          if (cmd === 'folder_timeline') {
+            result.points = [];
+            result.unavailable = 0;
+            result.files[0].createdAt += 86400000;
+            result.files[0].kind = 'unchanged';
+            result.files[1].available = false;
+          }
+          if (cmd === 'folder_history_diff' && args.id === 8) result.lines = [];
+          return result;
+        };
+    """)
+    page.goto("https://fixture.invalid/folder/1")
+    page.get_by_role("button", name="Expand sidebar").click()
+    disk = page.get_by_text("This version is the same as the file on disk.", exact=True)
+    expect(disk).to_be_in_viewport(ratio=1)
+    expect(page.get_by_text("Restore this version", exact=True)).to_be_in_viewport(ratio=1)
+    expect(page.locator("[data-version]").first).to_be_in_viewport()
+    page.get_by_role("button", name="Save a version now").click(trial=True)
+    page.locator('[data-value="timeline"]').click()
+    rail = page.locator("[data-folder-rail]")
+    expect(page.get_by_text("no change", exact=True)).to_be_visible()
+    expect(disk).to_have_count(0)
+    rail.locator("select").select_option(index=1)
+    expect(page.get_by_text("Backup data is missing", exact=False)).to_be_visible()
+    expect(page.get_by_text("Preview in place", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Preview export to empty folder", exact=True)).to_have_count(0)
+    rail.hover()
+    page.mouse.wheel(0, 1000)
+    expect(page.get_by_text("revision 6", exact=True)).to_be_visible()
+    assert not page.evaluate("calls.some(c=>c.cmd==='folder_history_diff' && c.args.id===7)")
+    page.close()
+    print("PASS narrow file history, long notes, saved comparisons and unavailable file versions")
+
+
 def settings_and_about(browser):
     for zh in [False, True]:
         page = browser.new_page(viewport={"width": 1200, "height": 1050}, reduced_motion="reduce")
@@ -293,6 +405,9 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(headless=True)
         try:
             run(browser.new_page(viewport={"width": 1000, "height": 690}, reduced_motion="reduce"))
+            for timing in ["after", "during", "cold"]:
+                capture_selection(browser, timing)
+            legacy_selection(browser)
             settings_and_about(browser)
         finally:
             browser.close()

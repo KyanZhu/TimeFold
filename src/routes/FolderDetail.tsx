@@ -104,7 +104,7 @@ function NoSelection({ files }: { files: FileEntry[] }) {
   );
 }
 
-function FolderCapture({ id, path }: { id: number; path: string }) {
+function FolderCapture({ id, path, onCaptured }: { id: number; path: string; onCaptured: (id: number) => void }) {
   const prompt = useManualNote();
   const client = useQueryClient();
   const { toast } = useToast();
@@ -112,7 +112,13 @@ function FolderCapture({ id, path }: { id: number; path: string }) {
     mutationFn: (note: string | null) => capture(id, note),
     onSuccess: point => {
       toast(point == null ? 'info' : 'success', tr(point == null ? 'folderNoChange' : 'folderSaved'));
-      void client.invalidateQueries({ queryKey: ['folder-timeline', id] });
+      const history = { queryKey: ['folder-timeline', id] };
+      if (point != null) {
+        // Invalidation alone can reuse a first read started before the capture.
+        void client.cancelQueries(history);
+        onCaptured(point);
+      }
+      void client.invalidateQueries(history);
       void client.invalidateQueries({ queryKey: ['cas-size'] });
     },
     onError: error => toast('error', diagnostic(error)),
@@ -136,6 +142,7 @@ export function FolderDetail() {
   const togglePause = useToggleFolderPause();
 
   const [tab, setTab] = useState<Tab>('files');
+  const [capturedId, setCapturedId] = useState<number>();
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -219,7 +226,7 @@ export function FolderDetail() {
             <IconButton label={tr('folderSettings')} onClick={() => navigate(`/folder/${folderId}/settings`)}>
               <Settings2 size={16} />
             </IconButton>
-            {tab === 'files' && folder && <FolderCapture id={folder.id} path={folder.path} />}
+            {tab === 'files' && folder && <FolderCapture id={folder.id} path={folder.path} onCaptured={setCapturedId} />}
             <Button icon={<History size={14} />} onClick={() => navigate(`/folder/${folderId}/recover`)} className="ml-1">
               {tr('recoverFiles')}
             </Button>
@@ -250,7 +257,8 @@ export function FolderDetail() {
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'timeline' && folder && (
           <ErrorBoundary label={tr('folderTimeline')}>
-            <FolderTimeline key={folder.id} folderId={folder.id} />
+            <FolderTimeline key={folder.id} folderId={folder.id} capturedId={capturedId}
+              onCaptureHandled={() => setCapturedId(undefined)} />
           </ErrorBoundary>
         )}
         {tab === 'files' && (
