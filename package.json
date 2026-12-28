@@ -1,6 +1,6 @@
 {
   "name": "timefold",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "TimeFold saves local file versions and verified folder snapshots.",
   "author": "TheHolyOneZ",
   "contributors": ["KyanZhu"],

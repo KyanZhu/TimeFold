@@ -1,7 +1,7 @@
 [package]
 name = "timefold"
 default-run = "TimeFold"
-version = "0.3.3"
+version = "0.3.4"
 description = "TimeFold saves local file versions and verified folder snapshots."
 authors = ["TheHolyOneZ", "KyanZhu"]
 license = "GPL-3.0-or-later"

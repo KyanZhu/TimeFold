@@ -33,7 +33,7 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, args) => {
     calls.push({cmd,args});
     switch(cmd) {
-      case 'plugin:app|version': return '0.3.3';
+      case 'plugin:app|version': return '0.3.4';
       case 'get_global_settings': return {log_level:'info',close_to_tray:true,start_on_boot:false};
       case 'get_dedup_stats': return null;
       case 'storage_location': return {path:'synthetic/current',default:false};
@@ -373,7 +373,7 @@ def settings_and_about(browser):
         page.goto("https://fixture.invalid/about")
         expect(page).to_have_title("TimeFold")
         expect(page.get_by_role("heading", name="TimeFold", exact=True)).to_be_visible()
-        expect(page.get_by_text("版本 0.3.3" if zh else "Version 0.3.3", exact=True)).to_be_visible()
+        expect(page.get_by_text("版本 0.3.4" if zh else "Version 0.3.4", exact=True)).to_be_visible()
         expect(page.locator("main")).not_to_contain_text(re.compile(r"试用版|Test build|\bbeta\b", re.I))
         expect(page.locator("main")).to_contain_text("GPL-3.0")
         for text in (["本版维护者 · KyanZhu", "原作者 · TheHolyOneZ"] if zh else

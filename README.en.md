@@ -12,6 +12,19 @@ TimeFold is an open-source, local-first file versioning and backup tool. It auto
 
 No Git. No cloud services. No changes to your workflow.
 
+## 0.3.4 test build
+
+**Unreleased. The first launch can upgrade an existing library automatically. Quit the old app and make an independent backup first.** For a trial, use a separate OS account and sample files.
+
+A manual [Build TimeFold Artifacts](https://github.com/KyanZhu/TimeFold/actions/workflows/workflow2.yml) run builds both packages from one commit. Sign in to GitHub, download the artifact from a successful run and unpack the outer archive. Check the enclosed file against `SHA256SUMS.txt` and the run summary.
+
+| Test artifact | Requirements |
+| --- | --- |
+| `TimeFold-windows-x64` | Single `TimeFold.exe` for Windows x64 with WebView2 Runtime. Libraries and settings are stored separately on the computer. |
+| `TimeFold-macos-universal` | Apple silicon and Intel Macs. Extract the inner ZIP with Archive Utility and keep `TimeFold.app` intact. The app has an ad hoc signature and no Apple notarization. |
+
+The operating system may block a test build. Keep system protections enabled and report the exact warning. These packages apply to manual test runs only.
+
 ## ✨ Features
 
 ### 🕒 Folder Timeline
@@ -20,7 +33,7 @@ Explore how your folders change over time.
 
 - Scroll or drag the timeline to navigate your history.
 - Jump to dates and folder snapshots using color-coded markers.
-- Expand or collapse daily backup records.
+- Expand or collapse daily backup records. Folder snapshot markers without notes show local time in `HH:mm`.
 - Review added, modified, and removed files.
 - Browse history without changing your current files.
 
@@ -78,10 +91,10 @@ Choose Simplified Chinese or English, or follow your system language.
 ## 🚀 Quick Start
 
 1. **Add a folder**<br>
-   Select the folder you want to protect and choose what to monitor.
+   Choose what to monitor. You can cancel during preview or setup. If the folder has already been added, cancellation pauses monitoring and keeps saved versions.
 
 2. **Work as usual**<br>
-   Edit and save files as you normally would. TimeFold records changes in the background.
+   The initial scan reports progress and failures. Pausing the scan also pauses monitoring. Resume monitoring to recheck files and continue. Intermediate changes during a pause may be lost.
 
 3. **Capture key moments**<br>
    Create a folder snapshot at an important milestone and add a note.
@@ -90,6 +103,15 @@ Choose Simplified Chinese or English, or follow your system language.
    Open the folder timeline, find the record you need, preview the changes, and restore your work.
 
 You can use a single file’s history to restore that file. Restoring an entire folder requires a complete, verified folder snapshot.
+
+## Library upgrades and recovery
+
+**Back up the whole folder, including hidden files.** Quit the app, including its tray process. Keep `db.sqlite`, all companion logs, `cas/` (including `.library-id`) and `.storage-v2/` (journal and activation receipt) from the same backup together. The local `TimeFold-last-library.json` remembers only the location. If the library is missing after a move or reinstall, reconnect the drive or select the library again.
+
+- **Older installations.** Finish pending moves or switches in the original environment. Keep the old library, its original control directory with `.storage-v1/`, matching sibling `*.storage-activations/` directories and any selection records, especially with custom storage. Upgrade requires verification. If records are missing, preserve everything and restore one consistent backup.
+- **Space and rollback.** An in-place upgrade creates and verifies `.storage-v2/before-upgrade/` inside the library. Allow space on that drive for another full copy, a 16 MiB reserve and temporary files. This internal copy cannot be selected directly and stays behind during migration. Avoid alternating app versions on one library. To downgrade, restore the independent pre-upgrade backup with its matching control records.
+- **Switching and moving.** Use **Select existing database** in **Settings → Storage** or when offered at startup. Select the complete, closed library folder. For a library named `data`, you can also select its parent. Check paths, counts and notes before confirming a restart. After switching, review each paused watch before resuming it. **Migrate database** copies to a separate empty local folder. Libraries stay separate. Switching back requires selecting and verifying the retained original.
+- **Partial recovery.** When a review is available, recover all available history, complete folders only or a manual selection. Verified items go into a new library. Switching requires separate confirmation. An isolated export of uncertain history can recover content only and cannot be activated. Windows can offer a separately confirmed copy for verified SQLite WAL data. macOS library selection does not support this WAL workflow. Keep the original and all logs.
 
 ## 🔒 Privacy and Data Safety
 

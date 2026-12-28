@@ -1,5 +1,7 @@
 # Moving and recovering backup storage
 
+> This document describes the older v1 storage layout. For 0.3.4 test builds, use the [current upgrade and recovery guide](../README.en.md#library-upgrades-and-recovery) or [简体中文](../README.md#备份库升级和恢复).
+
 ## Reconnect a retained library
 
 **Settings → Storage** (**设置 → 存储空间**) has two separate actions.
