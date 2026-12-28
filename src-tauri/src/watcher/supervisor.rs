@@ -240,12 +240,16 @@ impl Supervisor {
         if self.closing { Err("TimeFold is closing".into()) } else { Ok(()) }
     }
 
-    #[cfg(windows)]
-    pub(crate) fn shutdown(&mut self) -> Result<(), String> {
-        self.closing = true;
+    pub(crate) fn signal_stop(&self) {
         for flag in self.stop_flags.values() {
             flag.store(true, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn shutdown(&mut self) -> Result<(), String> {
+        self.closing = true;
+        self.signal_stop();
         // A watch can be registering on a slow volume. Do not block the
         // shutdown deadline on this mutex or abandon a recovery between writes.
         if self.workers.keys().any(|id| self.running(*id)) {
@@ -259,9 +263,7 @@ impl Supervisor {
     }
 
     pub fn stop_all(&mut self) {
-        for flag in self.stop_flags.values() {
-            flag.store(true, Ordering::Relaxed);
-        }
+        self.signal_stop();
         for (_, slot) in self.watches.drain() {
             slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         }

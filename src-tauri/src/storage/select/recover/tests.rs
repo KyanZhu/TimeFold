@@ -754,6 +754,20 @@ fn diagnostic_parent_does_not_skip_incomplete_root_or_accept_database_alone() {
 }
 
 #[cfg(windows)]
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &dest);
+        } else {
+            fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
+#[cfg(windows)]
 #[tokio::test]
 async fn offline_copy_can_switch_without_the_old_drive_or_live_files() {
     use crate::{
@@ -762,19 +776,6 @@ async fn offline_copy_can_switch_without_the_old_drive_or_live_files() {
     };
     use tauri::Manager;
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
-
-    fn copy_tree(from: &Path, to: &Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let dest = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_tree(&entry.path(), &dest);
-            } else {
-                fs::copy(entry.path(), dest).unwrap();
-            }
-        }
-    }
 
     let mask = unsafe { GetLogicalDrives() };
     assert_ne!(mask, 0);
@@ -1308,7 +1309,8 @@ fn scratch_lifecycle() {
             "setup" => {
                 let project = local.join("namesake");
                 fs::create_dir_all(project.join("sub/empty")).unwrap();
-                let (s, db, _) = Storage::discover(&legacy, &local).unwrap();
+                let seed = fixture.join("seed");
+                let (s, db, _) = Storage::discover(&legacy, &seed).unwrap();
                 let cas = CasStore::managed(s.record.active.clone());
                 let f = repo::insert_folder(
                     &db,
@@ -1335,12 +1337,12 @@ fn scratch_lifecycle() {
                 assert!(!crate::watcher::scan::is_complete(&db, &f).unwrap());
                 drop(db);
 
-                fs::rename(&project, local.join("saved")).unwrap();
-                fs::create_dir(&project).unwrap();
-                fs::write(project.join("other"), "unrelated").unwrap();
-
-                let source = local.join("renamed");
-                fs::rename(local.join("TimeFold"), &source).unwrap();
+                drop(cas);
+                drop(s);
+                // Keep fixture setup independent of Windows directory rename
+                // sharing. A copied, closed installation has the same stale path.
+                copy_tree(&seed.join("TimeFold"), &source);
+                assert_eq!(tree(&seed.join("TimeFold")), tree(&source));
 
                 let (_, db, _) = Storage::discover(&legacy, &local).unwrap();
                 repo::insert_folder(

@@ -374,3 +374,137 @@ async fn quit_waits_for_an_accepted_pause_before_checkpoint_close() {
     let (_, db, _) = Storage::start(&base).unwrap();
     assert!(repo::get_folder(&db, f.id).unwrap().unwrap().paused);
 }
+
+#[tokio::test]
+async fn switch_preserves_pending_pause_and_rejects_old_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::directory(dir.path()).unwrap();
+    let base = root.join("old");
+    let small = root.join("small");
+    let big = root.join("big");
+    let target = root.join("other");
+    let remote = root.join("offline");
+    for path in [&small, &big, &remote, &target] {
+        fs::create_dir(path).unwrap();
+    }
+    fs::write(small.join("one.txt"), "one").unwrap();
+    let file = big.join("a.txt");
+    fs::write(&file, vec![65; 32 * 1024 * 1024]).unwrap();
+    let (other, db, _) = Storage::discover(&root.join("legacy"), &target).unwrap();
+    let pick = other.record.active.path.clone();
+    let newrow = repo::insert_folder(
+        &db,
+        remote.to_str().unwrap(),
+        "offline",
+        &Default::default(),
+    )
+    .unwrap();
+    drop(db);
+    drop(other);
+    let unchanged = bytes(&target);
+    let app = start(&base);
+    let f = add_folder(
+        small.display().to_string(),
+        None,
+        app.handle().clone(),
+        app.state(),
+    )
+    .await
+    .unwrap();
+    let state = app.state::<AppState>();
+    wait_until(|| scan::is_complete(&state.db.lock().unwrap(), &f).unwrap());
+    assert_eq!(f.id, newrow.id);
+    let registered = state
+        .supervisor
+        .lock()
+        .unwrap()
+        .registration(f.id)
+        .unwrap()
+        .clone();
+    let preview = || {
+        let s = app.state::<Mutex<Storage>>();
+        let s = s.lock().unwrap();
+        let db = state.db.lock().unwrap();
+        s.preview_selection(&pick, Some(&db)).unwrap()
+    };
+    drop(preview());
+    assert_eq!(unchanged, bytes(&target));
+    fs::write(small.join("two.txt"), "two").unwrap();
+    wait_until(|| {
+        repo::list_files(&state.db.lock().unwrap(), f.id, false)
+            .unwrap()
+            .len()
+            == 2
+    });
+    assert!(Arc::ptr_eq(
+        &registered,
+        state.supervisor.lock().unwrap().registration(f.id).unwrap()
+    ));
+    println!("cancelled switch: same registration, 2 files, untouched target");
+    let token = pending(&app);
+    let second = pending(&app);
+    let large = confirm_folder(
+        big.display().to_string(),
+        Default::default(),
+        token.clone(),
+        app.handle().clone(),
+        app.state(),
+    )
+    .await
+    .unwrap();
+    wait_until(|| open_for_read(&file));
+    let plan = preview();
+    {
+        let s = app.state::<Mutex<Storage>>();
+        let mut s = s.lock().unwrap();
+        let db = state.db.lock().unwrap();
+        s.queue_selection(plan, Some(&db)).unwrap();
+    }
+    assert!(state.supervisor.lock().unwrap().running(large.id));
+    println!("queued: active scan and unacknowledged add, second pending request");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.listen("folder:cancel-error", move |e| {
+        let _ = tx.send(e.payload().to_owned());
+    });
+    prepare_restart(app.handle());
+    assert!(begin_folder_request(app.state()).is_err());
+    close_on_exit(app.handle()).unwrap();
+    let cancel_err = rx.try_recv().ok();
+    println!("cancel_error={cancel_err:?}");
+    idle(&app, f.id);
+    idle(&app, large.id);
+    assert!(!open_for_read(&file));
+    drop(app);
+    let db = existing(&base).unwrap();
+    let paused = repo::get_folder(&db, large.id).unwrap().unwrap().paused;
+    println!("old committed add paused={paused}");
+    drop(db);
+    let app = start(&base);
+    let state = app.state::<AppState>();
+    assert_eq!(state.data_dir, pick);
+    idle(&app, newrow.id);
+    for old in [token, second] {
+        assert!(confirm_folder(
+            big.display().to_string(),
+            Default::default(),
+            old,
+            app.handle().clone(),
+            app.state()
+        )
+        .await
+        .is_err());
+    }
+    fs::write(small.join("three.txt"), "three").unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    {
+        let db = state.db.lock().unwrap();
+        let rows = repo::list_folders(&db).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].paused);
+        assert_eq!(rows[0].path, remote.to_str().unwrap());
+        assert_eq!(repo::list_files(&db, newrow.id, false).unwrap().len(), 0);
+    }
+    println!("new library only paused original row, old tokens rejected, no cross writes");
+    close_on_exit(app.handle()).unwrap();
+    assert!(paused && cancel_err.is_none());
+}

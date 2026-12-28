@@ -317,8 +317,21 @@ fn close_with_timeout<R: tauri::Runtime>(
     }
 }
 
+#[cfg(windows)]
+fn prepare_restart<R: tauri::Runtime>(app: &AppHandle<R>) {
+    // Freeze new requests now. Pending adds still need their registration
+    // to persist a pause in the old database before try_close drains it.
+    crate::commands::requests::cancel_open(app, true);
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(supervisor) = state.supervisor.try_lock() {
+            supervisor.signal_stop();
+        }
+    }
+}
+
 fn restart_app(app: AppHandle) {
     // Queue is durable. Only startup may consume it, even after a crash.
+    #[cfg(not(windows))]
     if let Some(state) = app.try_state::<AppState>() {
         if let Ok(mut supervisor) = state.supervisor.lock() {
             supervisor.stop_all();
@@ -326,6 +339,7 @@ fn restart_app(app: AppHandle) {
     }
     #[cfg(windows)]
     {
+        prepare_restart(&app);
         if let Err(e) = std::env::current_exe()
             .and_then(|path| restart::spawn(&mut std::process::Command::new(path)))
         {
