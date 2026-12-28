@@ -56,7 +56,7 @@ jobs:
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
-          pnpm exec tauri build --ci --target x86_64-pc-windows-msvc --no-bundle -- --locked
+          pnpm exec tauri build --ci --target x86_64-pc-windows-msvc --no-bundle '--' --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = 'src-tauri/target/x86_64-pc-windows-msvc/release/TimeFold.exe'
           $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path $exe).Path))
