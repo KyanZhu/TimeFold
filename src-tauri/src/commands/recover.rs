@@ -123,7 +123,7 @@ pub async fn bulk_recover(
     state: State<'_, AppState>,
 ) -> Result<BulkRecoverResult, String> {
     let recovery = state.supervisor.lock().map_err(|_| "supervisor lock poisoned")?
-        .begin_recovery(args.folder_id);
+        .begin_recovery(args.folder_id)?;
     let db = state.db_arc();
     let cas = state.cas.clone();
 

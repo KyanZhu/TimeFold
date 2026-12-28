@@ -10,11 +10,15 @@ const baseInvoke = window.__TAURI_INTERNALS__.invoke;
 const progress = new Set();
 window.reads = [];
 window.finished = false;
+window.checkpoint = {folder_id:1, generation:1, created_at:10, scanned:2, total:4,
+  succeeded:2, skipped:0, failed:0, status:scenario === 'paused' ? 'paused' : 'running'};
 window.scan = (scanned, total = 4) => {
   // The default scan skips one of four candidates. Only list_files knows
   // which paths actually have versions.
   finished = scanned === total;
-  for (const id of progress) handlers[id]({payload:{folder_id:1, scanned, total}});
+  checkpoint = {...checkpoint, scanned, total, status:finished ? 'partial' : 'running',
+    succeeded:scanned - Number(finished), skipped:Number(finished)};
+  for (const id of progress) handlers[id]({payload:checkpoint});
 };
 window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener = (_, id) => progress.delete(id);
 window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
@@ -22,8 +26,10 @@ window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
     progress.add(args.handler);
     return args.handler;
   }
+  if (cmd === 'get_folder_scan_progress') return args.id === 1 ? structuredClone(checkpoint) : null;
   if (cmd === 'list_folders') {
     const [first] = await baseInvoke(cmd, args);
+    first.paused = scenario === 'paused';
     return [first, {...first, id:2, displayName:'Other', path:'synthetic/other'}];
   }
   if (cmd !== 'list_files') return baseInvoke(cmd, args);
@@ -46,8 +52,19 @@ def check(browser, scenario):
     page.add_init_script(MOCK + f"\nwindow.scenario = '{scenario}';\n" + SCAN)
     page.goto("https://fixture.invalid/folder/" + ("2" if scenario == "fast" else "1"))
     tab = page.locator('[data-value="files"]')
+    if scenario == "paused":
+        expect(page.get_by_text("File scan paused")).to_be_visible()
+        expect(page.get_by_text("2 verified · 0 skipped · 0 failed")).to_be_visible()
+        assert page.locator("progress").get_attribute("value") == "2"
+        page.locator('[data-folder-id="2"] a').click()
+        expect(page.get_by_text("File scan paused")).to_have_count(0)
+        page.locator('[data-folder-id="1"] a').click()
+        expect(page.get_by_text("File scan paused")).to_be_visible()
+        assert not errors, errors
+        page.close()
+        print("PASS persisted pause")
+        return
     if scenario == "empty":
-        # No progress event is emitted for an empty scan.
         expect(page.get_by_text("No files yet.", exact=False)).to_be_visible()
         expect(tab).to_have_text("Files")
     elif scenario == "fast":
@@ -73,6 +90,9 @@ def check(browser, scenario):
             expect(tab).to_have_text("Files3")
             page.evaluate("release()")
     if scenario != "empty":
+        expect(page.get_by_text("File scan incomplete")).to_be_visible()
+        expect(page.get_by_text("3 verified · 1 skipped · 0 failed")).to_be_visible()
+        expect(page.get_by_text("File versions checked")).to_have_count(0)
         expect(tab).to_have_text("Files3")
         directory = page.locator('[role="treeitem"][aria-expanded]')
         expect(directory).to_have_text("dir2")
@@ -205,7 +225,7 @@ def timeline_race(browser, scenario):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        for scenario in ("slow", "race", "away", "fast", "empty"):
+        for scenario in ("paused", "slow", "race", "away", "fast", "empty"):
             check(browser, scenario)
         for scenario in ("late", "consecutive", "switch"):
             timeline_race(browser, scenario)

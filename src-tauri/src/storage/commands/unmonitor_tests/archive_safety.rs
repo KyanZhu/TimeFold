@@ -356,7 +356,7 @@ async fn reopen_legacy_overlap_and_export_without_touching_storage() {
     // An active or paused row at either side of the boundary still blocks reopen.
     drop(db);
     #[cfg(windows)]
-    close_on_exit(app.handle());
+    close_on_exit(app.handle()).unwrap();
     for path in [&root, &library.join("cas"), &alias] {
         for paused in [true, false] {
             existing(&library)

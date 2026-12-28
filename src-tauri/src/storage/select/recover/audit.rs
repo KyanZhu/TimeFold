@@ -110,30 +110,6 @@ impl Blob {
     }
 }
 
-fn scan_complete(db: &Connection, folder: &repo::Folder) -> Result<bool> {
-    // Replace this isolated adapter with watcher::scan::is_complete at integration.
-    let key = format!("file_scan.v1.{}", folder.id);
-    let Some(value) = repo::get_setting(db, &key)? else {
-        return Ok(false);
-    };
-    let Ok(data) = serde_json::from_str::<serde_json::Value>(&value) else {
-        return Ok(false);
-    };
-    let total = data["total"].as_u64();
-    Ok(
-        !matches!(folder.config.trigger, crate::config::BackupTrigger::Manual)
-            && data["folder_id"] == folder.id
-            && data["created_at"] == folder.created_at
-            && data["generation"].as_u64().is_some_and(|v| v > 0)
-            && data["status"] == "complete"
-            && total.is_some()
-            && data["scanned"].as_u64() == total
-            && data["succeeded"].as_u64() == total
-            && data["skipped"] == 0
-            && data["failed"] == 0,
-    )
-}
-
 pub(super) fn inspect(
     s: &Storage,
     db: &Connection,
@@ -193,7 +169,7 @@ pub(super) fn inspect(
             name: f.display_name.clone(),
             path: f.path.clone(),
             archived: !f.active || f.deleted_at.is_some(),
-            scan_complete: scan_complete(db, &f)?,
+            scan_complete: crate::watcher::scan::is_complete(db, &f)?,
             complete: false,
             versions: vec![],
             points: vec![],

@@ -363,6 +363,18 @@ fn capture_checked(
     note: Option<&str>,
     before_recheck: impl FnOnce(),
 ) -> Result<Option<i64>, AppError> {
+    capture_until(db, cas, folder_id, source, note, before_recheck, || false)
+}
+
+pub(crate) fn capture_until(
+    db: &Connection,
+    cas: &CasStore,
+    folder_id: i64,
+    source: &str,
+    note: Option<&str>,
+    before_recheck: impl FnOnce(),
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<i64>, AppError> {
     cas.check_library()?;
     let f = folder(db, folder_id)?;
     if !f.active {
@@ -380,7 +392,7 @@ fn capture_checked(
     }
     let root = Path::new(&f.path);
     let policy = Some((db, &f, auto));
-    let tree = scan(root, policy)?;
+    let tree = scan::scan_until(root, policy, &cancelled)?;
     // Pre-register objects together. A failed scan leaves only zero-ref
     // objects eligible for GC, even if the publish transaction rolls back.
     {
@@ -399,6 +411,7 @@ fn capture_checked(
     }
     let mut verified = HashMap::new();
     for (path, entry) in &tree.entries {
+        if cancelled() { return Ok(None); }
         let Some(h) = &entry.hash else { continue };
         if verified.contains_key(h) {
             continue;
@@ -416,7 +429,7 @@ fn capture_checked(
         verified.insert(h.clone(), cas.get_verified(h)?.len() as u64);
     }
     before_recheck();
-    tree.ensure(&scan(root, policy)?)?;
+    tree.ensure(&scan::scan_until(root, policy, &cancelled)?)?;
     let now = repo::now_unix();
     cas.check_library()?;
     let tx = db.unchecked_transaction()?;
@@ -454,6 +467,7 @@ fn capture_checked(
         Some(id)
     };
     prune(&tx, folder_id, &f.config.retention, now)?;
+    if cancelled() { return Ok(None); }
     tx.commit()?;
     Ok(saved)
 }

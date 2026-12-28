@@ -275,24 +275,52 @@ pub(crate) fn cancel_recovery(
     Ok(())
 }
 
-// Tauri ends App::run with process::exit. Arc clones held by the supervisor
-// and health monitor also prevent a normal last-drop of the SQLite handle.
-// Never block the event loop on an IPC call or interrupt a transaction.
+// The app and its workers retain Arc clones until process::exit. Stop
+// admissions before waiting for the current writer, then explicitly close
+// the only disk connection. Never commit or roll back someone else's work.
 #[cfg(windows)]
-pub(super) fn close_on_exit<R: tauri::Runtime>(app: &AppHandle<R>) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
-    if let Ok(mut supervisor) = state.supervisor.try_lock() {
-        supervisor.stop_all();
+pub(super) fn try_close<R: tauri::Runtime>(app: &AppHandle<R>) -> Response<()> {
+    if app.try_state::<Startup>().is_some_and(|s| s.0.get().is_none()) {
+        return Err("Starting the library".into());
     }
-    if let Ok(mut db) = state.db.try_lock() {
-        if db.is_autocommit() {
-            if let Ok(empty) = Connection::open_in_memory() {
-                drop(std::mem::replace(&mut *db, empty));
-            }
+    // Recovery may still be writing a separate destination on the startup
+    // failure screen, before an AppState exists.
+    let session = app.try_state::<Mutex<RecoverySession>>();
+    let _idle = session.as_ref().map(|s| s.try_lock()).transpose().map_err(|_| "Recovery busy")?;
+    let Some(state) = app.try_state::<AppState>() else { return Ok(()); };
+    let mut supervisor = state.supervisor.try_lock().map_err(|_| "Watcher busy")?;
+    supervisor.shutdown()?;
+    let mut db = state.db.try_lock().map_err(|_| "Database busy")?;
+    if !db.is_autocommit() {
+        return Err("Transaction in progress".into());
+    }
+    let empty = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let disk = std::mem::replace(&mut *db, empty);
+    if let Err((open, e)) = disk.close() {
+        *db = open;
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn close_on_exit<R: tauri::Runtime>(app: &AppHandle<R>) -> Response<()> {
+    close_with_timeout(app, std::time::Duration::from_secs(10))
+}
+
+#[cfg(windows)]
+fn close_with_timeout<R: tauri::Runtime>(
+    app: &AppHandle<R>, timeout: std::time::Duration,
+) -> Response<()> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + timeout;
+    loop {
+        match try_close(app) {
+            Ok(()) => return Ok(()),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
         }
-    };
+    }
 }
 
 fn restart_app(app: AppHandle) {
@@ -398,6 +426,21 @@ fn start_monitoring<R: tauri::Runtime>(
             supervisor::purge_protected_files(&conn, &cas, folder.id, Path::new(&folder.path));
         }
     }
+    // Validate before spawning workers. A previous watch may hold the
+    // connection for a long directory capture as soon as it starts.
+    let mut ready = Vec::new();
+    for folder in folders {
+        if folder.paused { continue; }
+        // Never reconcile with the list mapper's fallback filters.
+        let json: String = conn.query_row(
+            "SELECT config_json FROM folders WHERE id=?", [folder.id], |r| r.get(0),
+        ).map_err(AppError::from)?;
+        if Path::new(&folder.path).is_dir() && serde_json::from_str::<config::FolderConfig>(&json).is_ok() {
+            ready.push(folder);
+        } else {
+            crate::watcher::scan::unavailable(&conn, folder.id, app)?;
+        }
+    }
     let db = Arc::new(Mutex::new(conn));
     app.manage(Mutex::new(storage));
     app.manage(AppState {
@@ -410,18 +453,15 @@ fn start_monitoring<R: tauri::Runtime>(
     });
     let state = app.state::<AppState>();
     let mut supervisor = state.supervisor.lock().map_err(|_| CHANGED)?;
-    for folder in folders {
-        let path = PathBuf::from(folder.path);
-        if !folder.paused && path.exists() {
-            supervisor.start_folder(
-                folder.id,
-                path,
-                folder.config,
-                db.clone(),
-                cas.clone(),
-                app.clone(),
-            );
-        }
+    for folder in ready {
+        supervisor.start_folder(
+            folder.id,
+            PathBuf::from(folder.path),
+            folder.config,
+            db.clone(),
+            cas.clone(),
+            app.clone(),
+        );
     }
     Ok(library)
 }

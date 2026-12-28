@@ -222,6 +222,7 @@ pub fn run() {
             storage::trash::pending_trash,
             storage::trash::retry_trash,
             commands::folders::toggle_folder_pause,
+            commands::folders::get_folder_scan_progress,
             commands::snapshots::list_files,
             commands::snapshots::list_files_paged,
             commands::snapshots::list_snapshots,

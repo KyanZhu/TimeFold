@@ -150,7 +150,7 @@ fn file_info(
 }
 
 #[cfg(windows)]
-pub(super) fn identity(dir: &Path) -> Result<String> {
+pub(crate) fn identity(dir: &Path) -> Result<String> {
     let info = file_info(dir)?;
     Ok(format!(
         "{}-{}-{}",
@@ -159,7 +159,7 @@ pub(super) fn identity(dir: &Path) -> Result<String> {
 }
 
 #[cfg(unix)]
-pub(super) fn identity(dir: &Path) -> Result<String> {
+pub(crate) fn identity(dir: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let m = dir.metadata()?;
     Ok(format!("{}-{}", m.dev(), m.ino()))

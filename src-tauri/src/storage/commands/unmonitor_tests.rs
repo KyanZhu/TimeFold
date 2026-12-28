@@ -47,7 +47,7 @@ fn exit_event_closes_shared_database_before_process_exit() {
             Ok(())
         });
         if std::env::var_os(FIXED).is_some() {
-            restart::run(builder, context);
+            restart::run_with_exit(builder, context, |_, code| std::process::exit(code));
         } else {
             builder.build(context).unwrap().run(|_, event| {
                 if matches!(event, tauri::RunEvent::Exit) {
@@ -279,7 +279,7 @@ async fn stopped_history_survives_restart_cleanup_restore_and_readd() {
         assert!(open_storage_location(app.state()).is_err());
         drop(state);
         #[cfg(windows)]
-        close_on_exit(app.handle());
+        close_on_exit(app.handle()).unwrap();
         drop(app);
         assert!(Storage::start(&base).is_err());
         fs::write(&marker, good).unwrap();
@@ -407,3 +407,5 @@ async fn stopped_history_survives_restart_cleanup_restore_and_readd() {
 }
 
 mod archive_safety;
+#[cfg(windows)]
+mod scan_restart;

@@ -78,6 +78,14 @@ pub(super) fn scan(
     root: &Path,
     policy: Option<(&Connection, &repo::Folder, bool)>,
 ) -> Result<Tree, AppError> {
+    scan_until(root, policy, &|| false)
+}
+
+pub(super) fn scan_until(
+    root: &Path,
+    policy: Option<(&Connection, &repo::Folder, bool)>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Tree, AppError> {
     directory(root)?;
     let ignore = policy
         .map(|(_, f, _)| IgnoreMatcher::checked(root, &f.config.ignore_globs))
@@ -87,6 +95,7 @@ pub(super) fn scan(
     while let Some((dir, prefix, depth)) = pending.pop() {
         directory(&dir)?;
         for item in fs::read_dir(&dir)? {
+            if cancelled() { return Err(error("Folder scan stopped")); }
             let item = item?;
             let path = item.path();
             let name = item.file_name();

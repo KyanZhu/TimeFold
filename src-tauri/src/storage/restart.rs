@@ -68,14 +68,53 @@ pub(super) fn build<R: tauri::Runtime>(
 }
 
 pub(crate) fn run<R: tauri::Runtime>(builder: tauri::Builder<R>, context: tauri::Context<R>) {
+    run_with_exit(builder, context, |app, code| app.exit(code))
+}
+
+// MockRuntime can close its last window, but has no request_exit. Inject
+// only the final handoff so process tests exercise the real deferred close.
+pub(super) fn run_with_exit<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    context: tauri::Context<R>,
+    exit: fn(&tauri::AppHandle<R>, i32),
+) {
     match build(builder, context) {
         Ok((app, startup, _owner)) => {
             let mut startup = Some(startup);
+            use std::sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            };
+            let closing = Arc::new(AtomicBool::new(false));
+            let closed = Arc::new(AtomicBool::new(false));
             app.run(move |handle, event| {
                 if matches!(event, tauri::RunEvent::Ready) {
                     startup.take();
-                } else if matches!(event, tauri::RunEvent::Exit) {
-                    super::commands::close_on_exit(handle);
+                } else if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                    if closed.load(Ordering::Acquire) { return; }
+                    api.prevent_exit();
+                    if closing.swap(true, Ordering::AcqRel) { return; }
+                    let (app, closing, closed) = (handle.clone(), closing.clone(), closed.clone());
+                    std::thread::spawn(move || {
+                        match super::commands::close_on_exit(&app) {
+                            Ok(()) => {
+                                closed.store(true, Ordering::Release);
+                                exit(&app, code.unwrap_or(0));
+                            }
+                            Err(e) => {
+                                tracing::error!("Database shutdown deferred: {e}");
+                                closing.store(false, Ordering::Release);
+                                message(&format!(
+                                    "TimeFold 暂时无法安全退出。监控可能已停止，请稍后从托盘再次退出。\nTimeFold could not close safely. Watching may have stopped. Try Quit again from the tray.\n{e}"
+                                ));
+                            }
+                        }
+                    });
+                } else if matches!(event, tauri::RunEvent::Exit) && !closed.load(Ordering::Acquire) {
+                    // A forced platform exit can bypass ExitRequested.
+                    if let Err(e) = super::commands::close_on_exit(handle) {
+                        tracing::error!("Database still open at forced exit: {e}");
+                    }
                 }
             });
         }
