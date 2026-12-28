@@ -12,18 +12,18 @@ TimeFold 是一款开源、本地优先的文件版本管理与备份工具。�
 
 无需 Git，无需云服务，无需改变你的工作习惯。
 
-## 0.3.4 测试版
+## 下载 TimeFold 0.3.4
 
-**尚未正式发布。首次启动可能直接升级原有备份库，请先退出旧版并做好独立备份。** 建议先用独立系统账户和样例文件试用。
+**从旧版升级时，请先完全退出 TimeFold，独立备份整个库及配套记录。** 首次启动可能自动升级原库。请先阅读[备份库升级和恢复](#备份库升级和恢复)。
 
-手动运行 [Build TimeFold Artifacts](https://github.com/KyanZhu/TimeFold/actions/workflows/workflow2.yml) 时，两个测试包使用同一提交。登录 GitHub，在成功的运行页面下载对应的 Artifact，解开外层压缩包，用其中的 `SHA256SUMS.txt` 和运行摘要核对文件。
+| 系统 | 下载 | 首次使用 |
+| --- | --- | --- |
+| Windows x64 | [TimeFold-v0.3.4.exe](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/TimeFold-v0.3.4.exe) | 需要 WebView2 Runtime。直接运行单文件 EXE，程序未签名。 |
+| macOS（Apple 芯片和 Intel） | [TimeFold-v0.3.4-macos-universal.zip](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/TimeFold-v0.3.4-macos-universal.zip) | 解压通用 ZIP，打开 `TimeFold.app`。仅有 ad hoc 临时签名，未使用 Developer ID 签名，也未经 Apple 公证。 |
 
-| 测试包 | 使用条件 |
-| --- | --- |
-| `TimeFold-windows-x64` | Windows x64 单文件 `TimeFold.exe`，需要 WebView2 Runtime。程序仍会在本机保存库和设置。 |
-| `TimeFold-macos-universal` | Apple 芯片和 Intel Mac 共用。用 macOS 归档实用工具解开内层 ZIP，保留完整的 `TimeFold.app`。仅作本地临时签名，未经 Apple 公证。 |
+打开后，点击侧边栏的「添加文件夹」（+），选择要保护的文件夹并确认监控范围。
 
-系统可能拦截测试包。如遇拦截，请保留系统保护并反馈原始提示。以上范围只针对手动测试构建。
+两个正式包均在云端构建并通过静态检查，尚未在实机上验证启动。系统可能拦截应用，请保留系统防护。[发布说明](https://github.com/KyanZhu/TimeFold/releases/tag/v0.3.4) · [SHA-256 校验清单](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/SHA256SUMS.txt)
 
 ## ✨ 核心功能
 
@@ -109,7 +109,7 @@ TimeFold 是一款开源、本地优先的文件版本管理与备份工具。�
 **备份整个目录，包括隐藏文件。** 退出程序及托盘进程后，保留同一次备份的 `db.sqlite`、所有配套日志、`cas/`（含 `.library-id`）和 `.storage-v2/`（含管理日志和激活记录）。本机的 `TimeFold-last-library.json` 只记录上次位置。移动或重装后如提示找不到库，请接回原盘或重新选库。
 
 - **旧版升级**　先在原环境完成待处理的迁移或切换。连同旧库保存原控制目录中的 `.storage-v1/`、匹配的同级 `*.storage-activations/` 和已有的选库记录，尤其是自定义存储位置。仅在校验通过后才会升级。记录残缺时保留全部文件，从同一份完整备份还原。
-- **空间与回退**　原地升级会在库内创建并校验 `.storage-v2/before-upgrade/`，需在库所在盘多留约一整份库的空间，另加 16 MiB 预留和临时文件空间。这份副本不能直接选用，也不会随迁移复制。不要让新旧程序交替打开同一个库。要退回旧版，请使用升级前独立备份的完整旧库及配套记录。
+- **空间与回退**　原地升级会在库内创建并校验 `.storage-v2/before-upgrade/`，需在库所在盘多留约一整份库的空间，另加 16 MiB 预留和临时文件空间。这份副本不能直接选用，也不会随迁移复制。不要让新旧程序交替打开同一个库。要退回旧版，请使用升级前独立备份的完整旧库及配套记录。仅换回旧版 EXE 或应用无法回退备份库。
 - **切换与迁移**　在「设置 → 存储空间」或允许选库的启动故障页点击「选择已有数据库」，选择已关闭的完整库根目录。若库名为 `data`，也可选其上一级目录。核对路径、历史数量和备注，确认后重启。切换成功后监控处于暂停状态，请逐项检查路径再恢复。「迁移数据库」则复制到独立的本地空目录。两库不会合并，切回原库需重新选择并通过校验。
 - **部分恢复**　出现恢复清单时，可选择全部可用历史、仅完整文件夹或手动选择，将通过校验的内容写入独立的新库，再另行确认是否切换。历史完整性无法确认时，隔离导出只能用于找回内容，不能作为库打开。Windows 可对通过校验的 SQLite WAL 日志另行确认创建副本，macOS 选库不支持此流程。请保留所有日志和原库。
 

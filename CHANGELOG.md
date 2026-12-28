@@ -3,7 +3,7 @@
 TimeFold builds on [ZFileTimeMachine](https://github.com/TheHolyOneZ/ZFileTimeMachine) by TheHolyOneZ.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [0.3.4] — Unreleased test build
+## [0.3.4](https://github.com/KyanZhu/TimeFold/releases/tag/v0.3.4) — 2026-12-28
 
 ### Changed
 
@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Cancel folder previews and pending additions. If registration already completed, cancellation pauses the watch. Pause and resume initial scans with saved progress, per-folder failure counts and reconciliation after interruption. Intermediate edits during a pause may be missing.
 - Recover verified history for all available, complete or selected folders into a separate library. Confirm a switch separately and review paused watches before resuming. Isolated content exports cannot be opened as libraries. Verified WAL copy selection is Windows-only.
-- Manual Actions builds target Windows x64 (single EXE with WebView2 Runtime) and macOS (universal app in a ZIP, ad hoc signed without notarization). Both include SHA-256 checksums. No release or tag is created.
+- Download a single unsigned Windows x64 EXE (requires WebView2 Runtime) or a universal macOS ZIP for Apple silicon and Intel. The app has only an ad hoc signature, with no Developer ID signature or Apple notarization. Both cloud builds passed static checks. Launch on physical devices remains unverified.
 
 ### Fixed
 
@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Upgrade
 
-Quit before making a separate backup of the complete library, logs and hidden files. Keep the older installation’s original control journal and matching sibling activation records. The first launch can upgrade a verified active library in place. Allow space for another full copy plus a 16 MiB reserve and temporary files. The internal `.storage-v2/before-upgrade/` copy cannot be activated directly and does not migrate. To downgrade, restore the independent pre-upgrade backup with its records. See the [upgrade and recovery guide](README.en.md#library-upgrades-and-recovery).
+Quit before making a separate backup of the complete library, logs and hidden files. Keep the older installation’s original control journal and matching sibling activation records. The first launch can upgrade a verified active library in place. Allow space for another full copy plus a 16 MiB reserve and temporary files. The internal `.storage-v2/before-upgrade/` copy cannot be activated directly and does not migrate. To downgrade, restore the independent pre-upgrade backup with its records. Replacing the EXE or app alone cannot roll back the library. See the [upgrade and recovery guide](README.en.md#library-upgrades-and-recovery).
 
 ## [0.3.3] — 2026-12-27
 

@@ -12,18 +12,18 @@ TimeFold is an open-source, local-first file versioning and backup tool. It auto
 
 No Git. No cloud services. No changes to your workflow.
 
-## 0.3.4 test build
+## Download TimeFold 0.3.4
 
-**Unreleased. The first launch can upgrade an existing library automatically. Quit the old app and make an independent backup first.** For a trial, use a separate OS account and sample files.
+**Before upgrading, quit TimeFold completely and make a separate backup of the entire library and its control records.** The first launch may upgrade the library in place. Read [Library upgrades and recovery](#library-upgrades-and-recovery) first.
 
-A manual [Build TimeFold Artifacts](https://github.com/KyanZhu/TimeFold/actions/workflows/workflow2.yml) run builds both packages from one commit. Sign in to GitHub, download the artifact from a successful run and unpack the outer archive. Check the enclosed file against `SHA256SUMS.txt` and the run summary.
+| System | Download | First launch |
+| --- | --- | --- |
+| Windows x64 | [TimeFold-v0.3.4.exe](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/TimeFold-v0.3.4.exe) | Requires WebView2 Runtime. Run the single unsigned EXE directly. |
+| macOS (Apple silicon and Intel) | [TimeFold-v0.3.4-macos-universal.zip](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/TimeFold-v0.3.4-macos-universal.zip) | Unzip the universal build and open `TimeFold.app`. The app has only an ad hoc signature. It has no Developer ID signature or Apple notarization. |
 
-| Test artifact | Requirements |
-| --- | --- |
-| `TimeFold-windows-x64` | Single `TimeFold.exe` for Windows x64 with WebView2 Runtime. Libraries and settings are stored separately on the computer. |
-| `TimeFold-macos-universal` | Apple silicon and Intel Macs. Extract the inner ZIP with Archive Utility and keep `TimeFold.app` intact. The app has an ad hoc signature and no Apple notarization. |
+In the sidebar, click **Add folder** (+), choose a folder to protect and confirm what to monitor.
 
-The operating system may block a test build. Keep system protections enabled and report the exact warning. These packages apply to manual test runs only.
+Both release packages were built in the cloud and passed static checks. Launch on physical devices remains unverified. Your system may block the app. Keep system protections enabled. [Release notes](https://github.com/KyanZhu/TimeFold/releases/tag/v0.3.4) · [SHA-256 checksums](https://github.com/KyanZhu/TimeFold/releases/download/v0.3.4/SHA256SUMS.txt)
 
 ## ✨ Features
 
@@ -109,7 +109,7 @@ You can use a single file’s history to restore that file. Restoring an entire 
 **Back up the whole folder, including hidden files.** Quit the app, including its tray process. Keep `db.sqlite`, all companion logs, `cas/` (including `.library-id`) and `.storage-v2/` (journal and activation receipt) from the same backup together. The local `TimeFold-last-library.json` remembers only the location. If the library is missing after a move or reinstall, reconnect the drive or select the library again.
 
 - **Older installations.** Finish pending moves or switches in the original environment. Keep the old library, its original control directory with `.storage-v1/`, matching sibling `*.storage-activations/` directories and any selection records, especially with custom storage. Upgrade requires verification. If records are missing, preserve everything and restore one consistent backup.
-- **Space and rollback.** An in-place upgrade creates and verifies `.storage-v2/before-upgrade/` inside the library. Allow space on that drive for another full copy, a 16 MiB reserve and temporary files. This internal copy cannot be selected directly and stays behind during migration. Avoid alternating app versions on one library. To downgrade, restore the independent pre-upgrade backup with its matching control records.
+- **Space and rollback.** An in-place upgrade creates and verifies `.storage-v2/before-upgrade/` inside the library. Allow space on that drive for another full copy, a 16 MiB reserve and temporary files. This internal copy cannot be selected directly and stays behind during migration. Avoid alternating app versions on one library. To downgrade, restore the independent pre-upgrade backup with its matching control records. Replacing the EXE or app alone cannot roll back the library.
 - **Switching and moving.** Use **Select existing database** in **Settings → Storage** or when offered at startup. Select the complete, closed library folder. For a library named `data`, you can also select its parent. Check paths, counts and notes before confirming a restart. After switching, review each paused watch before resuming it. **Migrate database** copies to a separate empty local folder. Libraries stay separate. Switching back requires selecting and verifying the retained original.
 - **Partial recovery.** When a review is available, recover all available history, complete folders only or a manual selection. Verified items go into a new library. Switching requires separate confirmation. An isolated export of uncertain history can recover content only and cannot be activated. Windows can offer a separately confirmed copy for verified SQLite WAL data. macOS library selection does not support this WAL workflow. Keep the original and all logs.
 
