@@ -6,7 +6,7 @@ use crate::{
     config::{BackupTrigger, FolderConfig},
     db::repo::{self, Folder},
     events::{emit_scan_progress, FolderScanProgress as Progress, ScanStatus::*},
-    snapshot::{folder::plain, hasher::hash_file},
+    snapshot::{folder::plain, hasher::hash_until},
     storage::paths,
     store::cas::CasStore,
     util::fs::is_temp_file,
@@ -248,6 +248,7 @@ fn reconcile_missing(
         missing.push((file, rel));
     }
     for (file, rel) in missing {
+        if stop.load(Ordering::Relaxed) { return Err(changed()); }
         let now = repo::now_unix();
         repo::mark_file_deleted(conn, file, now)?;
         repo::log_activity(
@@ -391,7 +392,7 @@ pub(super) fn run<R: Runtime>(
                 .and_then(Path::to_str)
                 .ok_or_else(changed)?;
             if confirmed_missing(root, &rel.replace(std::path::MAIN_SEPARATOR, "/"))?
-                || hash_file(&path)? != hash
+                || hash_until(&path, &|| stop.load(Ordering::Relaxed))? != hash
             {
                 return Err(changed());
             }
@@ -429,6 +430,7 @@ pub(super) fn run<R: Runtime>(
                 None,
             )?;
         }
+        if stop.load(Ordering::Relaxed) { return Ok(()); }
         tx.commit()?;
         Ok(())
     })();

@@ -78,39 +78,66 @@ pub(super) fn scan(
     root: &Path,
     policy: Option<(&Connection, &repo::Folder, bool)>,
 ) -> Result<Tree, AppError> {
-    scan_until(root, policy, &|| false)
+    let overrides = policy
+        .filter(|(_, _, automatic)| *automatic)
+        .map(|(db, f, _)| Overrides::read(db, f.id))
+        .transpose()?;
+    scan_until(root, policy.map(|(_, f, _)| f), overrides.as_ref(), &|| {
+        false
+    })
+}
+
+#[derive(PartialEq)]
+pub(super) struct Overrides {
+    rules: Vec<(String, bool)>,
+    files: BTreeSet<String>,
+}
+
+impl Overrides {
+    pub(super) fn read(db: &Connection, id: i64) -> Result<Self, AppError> {
+        let rules = repo::path_rules(db, id)?;
+        let mut stmt =
+            db.prepare("SELECT rel_path FROM files WHERE folder_id=? AND no_auto_snapshot != 0")?;
+        let files = stmt
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { rules, files })
+    }
 }
 
 pub(super) fn scan_until(
     root: &Path,
-    policy: Option<(&Connection, &repo::Folder, bool)>,
+    policy: Option<&repo::Folder>,
+    overrides: Option<&Overrides>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Tree, AppError> {
     directory(root)?;
     let ignore = policy
-        .map(|(_, f, _)| IgnoreMatcher::checked(root, &f.config.ignore_globs))
+        .map(|f| IgnoreMatcher::checked(root, &f.config.ignore_globs))
         .transpose()?;
     let mut tree = Tree::default();
     let mut pending = vec![(root.to_owned(), String::new(), 0u32)];
     while let Some((dir, prefix, depth)) = pending.pop() {
+        hasher::checkpoint(cancelled)?;
         directory(&dir)?;
         for item in fs::read_dir(&dir)? {
-            if cancelled() { return Err(error("Folder scan stopped")); }
+            if cancelled() {
+                return Err(error("Folder scan stopped"));
+            }
             let item = item?;
             let path = item.path();
             let name = item.file_name();
             let name = name.to_str().ok_or_else(|| error("Unsafe folder path"))?;
             let rel = format!("{prefix}{name}");
             let is_dir = item.file_type()?.is_dir();
-            if let Some((db, f, automatic)) = policy {
+            if let Some(f) = policy {
                 if ignore.as_ref().unwrap().is_ignored(&path, is_dir)
                     || crate::util::fs::is_temp_file(&path)
                     || f.config.max_depth.is_some_and(|d| depth >= d)
-                    || (automatic
-                        && (repo::path_paused(db, f.id, &rel, is_dir)?
-                            || (!is_dir
-                                && repo::get_file_by_path(db, f.id, &rel)?
-                                    .is_some_and(|v| v.no_auto_snapshot))))
+                    || overrides.is_some_and(|o| {
+                        repo::matches_pause(&o.rules, &rel, is_dir)
+                            || (!is_dir && o.files.contains(&rel))
+                    })
                 {
                     tree.excluded += 1;
                     continue;
@@ -127,7 +154,7 @@ pub(super) fn scan_until(
                     size: 0,
                 }
             } else {
-                if let Some((_, f, _)) = policy {
+                if let Some(f) = policy {
                     if size_skip_reason(&f.config, binary::is_binary_file(&path)?, meta.len())
                         .is_some()
                     {
@@ -135,7 +162,7 @@ pub(super) fn scan_until(
                         continue;
                     }
                 }
-                let hash = hasher::hash_file(&path)?;
+                let hash = hasher::hash_until(&path, cancelled)?;
                 let after = plain(&path)?;
                 if meta.len() != after.len() || meta.modified()? != after.modified()? {
                     return Err(error("Folder changed during operation"));
@@ -150,6 +177,6 @@ pub(super) fn scan_until(
             }
         }
     }
-    tree.validate()?;
+    tree.validate_until(cancelled)?;
     Ok(tree)
 }

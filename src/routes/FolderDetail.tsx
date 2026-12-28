@@ -223,7 +223,7 @@ export function FolderDetail() {
                 disabled={togglePause.isPending}
                 onClick={() => togglePause.mutate(
                   { id: folder.id, paused: !isPaused },
-                  { onSuccess: () => toast('info', isPaused ? tr('watchingAgain', folder.displayName) : tr('pausedNotice', folder.displayName)) },
+                  { onError: e => toast('error', diagnostic(e)), onSuccess: () => toast('info', isPaused ? tr('watchingAgain', folder.displayName) : tr('pausedNotice', folder.displayName)) },
                 )}
               >
                 {isPaused ? <Play size={16} /> : <Pause size={16} />}

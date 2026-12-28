@@ -8,7 +8,7 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 use notify_debouncer_full::{new_debouncer, DebounceEventResult, Debouncer, FileIdMap};
 use rusqlite::Connection;
-use sha2::Digest;
+use crate::snapshot::hasher;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::config::{BackupTrigger, FolderConfig};
 use crate::db::repo::{self, Snapshot};
@@ -26,7 +26,25 @@ use crate::rename;
 // for SQLite. A replacement closes the old handle before registering.
 type WatchSlot = Arc<Mutex<Option<Debouncer<notify::RecommendedWatcher, FileIdMap>>>>;
 
+// Include queued jobs. A stop request only signals workers. Pause and
+// shutdown must also observe them leaving their last filesystem operation.
+type Worker = std::sync::OnceLock<std::thread::ThreadId>;
+type Lease = std::sync::Weak<Worker>;
+#[derive(Default)]
+pub(crate) struct Drain(Vec<Lease>);
+
+impl Drain {
+    pub(crate) fn wait(&self, caller: std::thread::ThreadId) {
+        // A synchronous progress listener can request pause on the watcher
+        // itself. It is already at a checkpoint and must not wait on itself.
+        while self.0.iter().filter_map(Lease::upgrade).any(|job| job.get() != Some(&caller)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 pub struct Supervisor {
+    workers: HashMap<i64, Vec<Lease>>,
     watches: HashMap<i64, WatchSlot>,
     closing: bool,
 
@@ -38,7 +56,7 @@ pub struct Supervisor {
 
 impl Supervisor {
     pub fn new() -> Self {
-        Self { closing: false, watches: HashMap::new(), stop_flags: HashMap::new(), trash_previews: HashMap::new(), recoveries: HashMap::new() }
+        Self { workers: HashMap::new(), closing: false, watches: HashMap::new(), stop_flags: HashMap::new(), trash_previews: HashMap::new(), recoveries: HashMap::new() }
     }
 
     // File recovery and export release the DB between reads and writes.
@@ -63,6 +81,28 @@ impl Supervisor {
     pub(crate) fn manual_token(&mut self, folder_id: i64) -> Arc<AtomicBool> {
         if self.closing { return Arc::new(AtomicBool::new(true)); }
         Arc::clone(self.stop_flags.entry(folder_id).or_default())
+    }
+
+    pub(crate) fn track(&mut self, id: i64) -> Arc<Worker> {
+        self.workers.retain(|_, jobs| {
+            jobs.retain(|job| job.strong_count() > 0);
+            !jobs.is_empty()
+        });
+        let job = Arc::new(Worker::new());
+        self.workers.entry(id).or_default().push(Arc::downgrade(&job));
+        job
+    }
+
+    pub(crate) fn drain(&self, id: i64) -> Drain {
+        Drain(self.workers.get(&id).cloned().unwrap_or_default())
+    }
+
+    pub(crate) fn running(&self, id: i64) -> bool {
+        self.workers.get(&id).is_some_and(|jobs| jobs.iter().any(|j| j.strong_count() > 0))
+    }
+
+    pub(crate) fn registration(&self, id: i64) -> Option<&Arc<AtomicBool>> {
+        self.stop_flags.get(&id)
     }
 
     pub fn start_folder<R: Runtime>(
@@ -121,7 +161,9 @@ impl Supervisor {
             let path2 = path.clone();
             let cfg2 = config.clone();
 
+            let job = self.track(folder_id);
             std::thread::spawn(move || {
+                let _ = job.set(std::thread::current().id());
                 let mut attempt = 0u32;
                 loop {
                     if s.load(Ordering::Relaxed) { break; }
@@ -129,15 +171,16 @@ impl Supervisor {
                         let backoff = Duration::from_secs(5u64 * 2u64.saturating_pow(attempt.min(4) - 1));
                         let mut waited = Duration::ZERO;
                         while waited < backoff && !s.load(Ordering::Relaxed) {
-                            std::thread::sleep(Duration::from_millis(500));
-                            waited += Duration::from_millis(500);
+                            std::thread::sleep(Duration::from_millis(50));
+                            waited += Duration::from_millis(50);
                         }
                         if s.load(Ordering::Relaxed) { break; }
                         tracing::warn!("Restarting watcher for folder {folder_id} (attempt {attempt})");
                         let _ = app2.emit("watcher:restarted", serde_json::json!({ "folderId": folder_id }));
                     }
                     run_watcher_thread(folder_id, path2.clone(), cfg2.clone(), db2.clone(), cas2.clone(), app2.clone(), Arc::clone(&s), first_add && attempt == 0, ready.take(), &watch);
-                    watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    let native = watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(native) = native { native.stop(); }
                     if !s.load(Ordering::Relaxed) {
                         if let Ok(conn) = db2.lock() {
                             if !s.load(Ordering::Relaxed) {
@@ -167,11 +210,20 @@ impl Supervisor {
             let app3 = app.clone();
             let path3 = path.clone();
             let cfg3 = config.clone();
+            let job = self.track(folder_id);
             std::thread::spawn(move || {
+                let _ = job.set(std::thread::current().id());
                 run_interval_thread(folder_id, path3, cfg3, db3, cas3, app3, s, mins);
             });
         }
         stop
+    }
+
+    // Pause drains the worker outside the lifecycle locks. Let that worker
+    // close and join its debouncer, including a registration still in flight.
+    pub(crate) fn pause_folder(&mut self, id: i64) {
+        self.watches.remove(&id);
+        self.stop_folder(id);
     }
 
     pub fn stop_folder(&mut self, folder_id: i64) {
@@ -196,8 +248,8 @@ impl Supervisor {
         }
         // A watch can be registering on a slow volume. Do not block the
         // shutdown deadline on this mutex or abandon a recovery between writes.
-        for slot in self.watches.values() {
-            slot.try_lock().map_err(|_| "Registering watcher")?.take();
+        if self.workers.keys().any(|id| self.running(*id)) {
+            return Err("Finishing folder scan".into());
         }
         self.stop_all();
         if self.recoveries.values().any(|lease| lease.strong_count() > 0) {
@@ -240,10 +292,11 @@ fn run_watcher_thread<R: Runtime>(
         _ => 2000,
     }) as u64;
 
+    if stop.load(Ordering::Relaxed) { return; }
     let (event_tx, event_rx) = std::sync::mpsc::channel::<DebounceEventResult>();
     let mut debouncer = match new_debouncer(
         Duration::from_millis(debounce_ms),
-        None,
+        Some(Duration::from_millis((debounce_ms / 4).min(100))),
         move |result: DebounceEventResult| { let _ = event_tx.send(result); },
     ) {
         Ok(d) => d,
@@ -257,10 +310,10 @@ fn run_watcher_thread<R: Runtime>(
         }
     };
 
-    if stop.load(Ordering::Relaxed) { return; }
     let mut slot = watch.lock().unwrap_or_else(|e| e.into_inner());
-    if stop.load(Ordering::Relaxed) { return; }
+    if stop.load(Ordering::Relaxed) { debouncer.stop(); return; }
     if let Err(e) = debouncer.watcher().watch(&path, RecursiveMode::Recursive) {
+        debouncer.stop();
         emit_error(&app, ErrorOccurred {
             code: "WATCHER_START".into(),
             message: e.to_string(),
@@ -287,6 +340,7 @@ fn run_watcher_thread<R: Runtime>(
     // Queue live events during reconciliation. Never publish an older read
     // over a newer notification from the same registration.
     for pass in 0..2 {
+        if stop.load(Ordering::Relaxed) { return; }
         match super::scan::run(folder_id, &path, &config, &db, &cas, &app, first_add && pass == 0, &stop, false) {
             Ok(()) => break,
             Err(_) if stop.load(Ordering::Relaxed) => return,
@@ -298,7 +352,7 @@ fn run_watcher_thread<R: Runtime>(
     }
 
     while !stop.load(Ordering::Relaxed) {
-        match event_rx.recv_timeout(Duration::from_millis(250)) {
+        match event_rx.recv_timeout(Duration::from_millis(75)) {
             Ok(Ok(events)) => {
                 let changed = events.iter().any(|e| !matches!(e.event.kind, notify::EventKind::Access(_))
                     && e.event.paths.iter().any(|p| !ignore_matcher.is_ignored(p,p.is_dir()) && !crate::util::fs::is_temp_file(p)));
@@ -329,15 +383,10 @@ fn automatic_point<R: Runtime>(
     app: &AppHandle<R>,
     stop: &AtomicBool,
 ) {
-    let result = db
-        .lock()
-        .map_err(|_| AppError::Other("db lock poisoned".into()))
-        .and_then(|conn| {
-            if stop.load(Ordering::Relaxed) { return Ok(None); }
-            crate::snapshot::folder::capture_until(
-                &conn, cas, folder_id, source, None, || {}, || stop.load(Ordering::Relaxed),
-            )
-        });
+    use crate::snapshot::folder::{capture_until, CaptureDb};
+    let result = capture_until(
+        CaptureDb::Shared(db), cas, folder_id, source, None, || {}, || stop.load(Ordering::Relaxed),
+    );
     if stop.load(Ordering::Relaxed) { return; }
     match result {
         Ok(Some(_)) => {
@@ -371,7 +420,10 @@ fn run_interval_thread<R: Runtime>(
 
     let mut elapsed = Duration::ZERO;
     while !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_secs(5));
+        for _ in 0..50 {
+            if stop.load(Ordering::Relaxed) { return; }
+            std::thread::sleep(Duration::from_millis(100));
+        }
         elapsed += Duration::from_secs(5);
 
         if elapsed >= tick {
@@ -415,7 +467,7 @@ fn run_interval_scan<R: Runtime>(
                     match repo::get_file_by_path(&conn, folder_id, &rel_path) {
                         Ok(Some(f)) => {
 
-                            match crate::snapshot::hasher::hash_file(&abs_path) {
+                            match hasher::hash_until(&abs_path, &|| stop.load(Ordering::Relaxed)) {
                                 Ok(h) => f.current_hash.as_deref() == Some(&h),
                                 Err(_) => true,
                             }
@@ -562,11 +614,29 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
         return Ok(None);
     }
 
-    let data = std::fs::read(abs_path)?;
-    let hash = hex::encode(sha2::Sha256::digest(&data));
+    let cancelled = || stop.load(Ordering::Relaxed);
+    let (data, hash) = hasher::read_until(abs_path, &cancelled)?;
     let automatic = source != "manual" && source != "pre-rewind";
 
-    let conn = db.lock().map_err(|_| AppError::Other("db lock poisoned".into()))?;
+    let lock = || db.lock().map_err(|_| AppError::Other("db lock poisoned".into()));
+    // A folder point normally stored this object already. Verify it and
+    // re-read the source without excluding other projects. On intervening
+    // writes fall back to the original under-lock source check. GC also
+    // invalidates any cached verification, even if a delete later failed.
+    let changes = |conn: &Connection| conn.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0));
+    let epoch = cas.removals();
+    let checked_blob = silent && cas.exists(&hash);
+    if checked_blob { cas.verify_until(&hash, file_size, &cancelled)?; }
+    let before = if silent && automatic {
+        let count = changes(&*lock()?)?;
+        if file_size != data.len() as u64 || hasher::hash_until(abs_path, &cancelled)? != hash {
+            return Err(AppError::Other("File changed during scan".into()));
+        }
+        Some(count)
+    } else { None };
+    let conn = lock()?;
+    let checked_blob = checked_blob && epoch == cas.removals();
+    let checked_source = before.is_some() && before == Some(changes(&conn)?);
 
     // Check this watch's token under the same lock as publication. An old
     // worker must never write under the new configuration after a quick re-add.
@@ -580,13 +650,13 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
     }
     // The scan reads outside the DB lock. Validate the bytes again before
     // deduplication or pruning, including same-size, same-mtime edits.
-    if automatic && (data.len() as u64 != file_size || crate::snapshot::hasher::hash_file(abs_path)? != hash) {
+    if automatic && !checked_source && (data.len() as u64 != file_size || hasher::hash_until(abs_path, &cancelled)? != hash) {
         return Err(AppError::Other("File changed during scan".into()));
     }
     let existing = repo::get_file_by_path(&conn, folder_id, rel_path)?;
     if let Some((id, _)) = manual_request {
         if source != "manual" || existing.as_ref().map(|f| f.id) != Some(id)
-            || crate::snapshot::hasher::hash_file(abs_path)? != hash {
+            || hasher::hash_until(abs_path, &cancelled)? != hash {
             return Err(AppError::Other("Folder changed during operation".into()));
         }
         if existing.as_ref().and_then(|f| f.current_hash.as_ref()) == Some(&hash)
@@ -607,7 +677,7 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
                 }
             } else { None };
             if !silent || saved.is_some() {
-                if silent { cas.get_verified(&hash)?; }
+                if silent && !checked_blob { cas.verify_until(&hash, file_size, &cancelled)?; }
                 if repo::revive_file(&conn, f.id)? {
                     emit_file_restored(app, folder_id, f.id, rel_path);
                 }
@@ -668,18 +738,19 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
     }
 
     let compress = config.compression_enabled.unwrap_or(false);
-    if manual_request.is_some() {
+    if manual_request.is_some() || automatic {
         // If saving the note or retaining the new row fails, GC can still
         // reclaim a newly written object after the transaction rolls back.
         conn.execute("INSERT OR IGNORE INTO cas_refs(content_hash,size_bytes,ref_count) VALUES (?,?,0)",
             rusqlite::params![hash,file_size])?;
     }
-    cas.put_with_compression(&data, compress)?;
-    if silent || source == "pre-rewind" || manual_request.is_some() {
+    if !checked_blob { cas.put_until(&data, compress, &cancelled)?; }
+    if (silent && !checked_blob) || source == "pre-rewind" || manual_request.is_some() {
         // A deduplicated put may have reused a corrupt object. Check it before
         // recording a backup or pruning any of the file's existing history.
-        cas.get_verified(&hash)?;
+        cas.verify_until(&hash, file_size, &cancelled)?;
     }
+    if cancelled() { return Ok(None); }
 
     let tx = conn.unchecked_transaction()?;
     let file = repo::upsert_file(&tx, folder_id, rel_path, is_binary, Some(&hash), last_modified)?;
@@ -704,6 +775,7 @@ pub(crate) fn snapshot_file_inner<R: Runtime>(
     if (silent || manual_request.is_some()) && repo::get_snapshot(&tx, snap.id)?.is_none() {
         return Err(AppError::Other("No snapshot created".into()));
     }
+    if cancelled() { return Ok(None); }
     tx.commit()?;
 
     if !silent {
@@ -883,6 +955,7 @@ mod tests {
 
     use super::*;
     mod resume;
+    use sha2::Digest;
     use crate::commands::rewind::write_snapshot_to_disk;
     use crate::db::migrations;
     use notify::event::{CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};

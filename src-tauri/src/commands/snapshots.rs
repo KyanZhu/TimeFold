@@ -7,7 +7,7 @@ use crate::store::cas::CasStore;
 use crate::watcher::supervisor;
 use crate::AppState;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_files(folder_id: i64, state: State<AppState>) -> Result<Vec<FileEntry>, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     let archived = repo::get_folder(&conn, folder_id)?.is_some_and(|f| !f.active);
@@ -15,7 +15,7 @@ pub fn list_files(folder_id: i64, state: State<AppState>) -> Result<Vec<FileEntr
 }
 
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_files_paged(
     folder_id: i64,
     limit: Option<u32>,
@@ -28,7 +28,7 @@ pub fn list_files_paged(
     Ok(serde_json::json!({ "items": items, "total": total }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_snapshots(file_id: i64, state: State<AppState>) -> Result<Vec<Snapshot>, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     repo::list_snapshots(&conn, file_id).map_err(Into::into)
@@ -73,13 +73,13 @@ pub async fn trigger_manual_snapshot<R: tauri::Runtime>(
     .ok_or_else(|| "No snapshot created".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn run_gc(state: State<AppState>) -> Result<usize, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     crate::snapshot::retention::gc(&conn, &state.cas).map_err(Into::into)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_file_override(
     file_id: i64,
     no_auto_snapshot: bool,
@@ -89,7 +89,7 @@ pub fn set_file_override(
     repo::set_file_override(&conn, file_id, no_auto_snapshot).map_err(Into::into)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_path_override(
     folder_id: i64,
     path_prefix: String,
@@ -100,26 +100,26 @@ pub fn set_path_override(
     repo::set_path_override(&conn, folder_id, &path_prefix, no_auto_snapshot).map_err(Into::into)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cleanup_orphaned_files(state: State<AppState>) -> Result<u64, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     repo::cleanup_orphaned_files(&conn).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dedup_stats(state: State<AppState>) -> Result<repo::DedupStats, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     repo::get_dedup_stats(&conn).map_err(|e| e.to_string())
 }
 
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_cas_size(state: State<AppState>) -> Result<u64, String> {
     Ok(state.cas.estimate_size_bytes())
 }
 
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_activity_log(
     folder_id: i64,
     limit: Option<u32>,
@@ -130,7 +130,7 @@ pub fn list_activity_log(
 }
 
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn run_integrity_check(state: State<AppState>) -> Result<repo::IntegrityResult, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     let mut result = repo::run_db_integrity_check(&conn).map_err(|e| e.to_string())?;
@@ -150,7 +150,7 @@ pub fn run_integrity_check(state: State<AppState>) -> Result<repo::IntegrityResu
 }
 
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_storage_breakdown(folder_id: i64, state: State<AppState>) -> Result<Vec<repo::StorageEntry>, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     repo::get_storage_breakdown(&conn, folder_id).map_err(Into::into)

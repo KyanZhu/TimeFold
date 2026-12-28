@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { FolderDown } from 'lucide-react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useAddFolder } from '@/hooks/useFolders';
-import { pickFolder } from '@/lib/tauri';
+import { useFolderConfirmation } from '@/hooks/useFolderConfirmation';
 import { useToast } from './ToastContext';
 import { AddFolderDialog } from '@/components/AddFolderDialog';
 import { gsap, dur } from '@/lib/motion';
@@ -67,14 +67,15 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
   const [dragging, setDragging] = useState(false);
   const recentDrops = useRef(new Set<string>());
 
-  const startAddFolder = useCallback(async () => {
-    try {
-      const path = await pickFolder();
-      if (path) setPendingPath(path);
-    } catch (e) {
-      toast('error', tr('couldNotOpenTheFolderPicker', diagnostic(e)));
-    }
-  }, [toast]);
+  const flow = useFolderConfirmation(() => setPendingPath(null));
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
+  const startAddFolder = useCallback(() => {
+    const active = flowRef.current;
+    if (active.busy) return;
+    setPendingPath(null);
+    void active.pick(setPendingPath);
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -87,7 +88,7 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
         setDragging(false);
         const dropped = event.payload.paths;
         if (dropped.length === 1 && !recentDrops.current.has(dropped[0])) {
-          setPendingPath(dropped[0]);
+          void flowRef.current.cancel(() => setPendingPath(dropped[0]));
           return;
         }
         for (const path of dropped) {
@@ -115,27 +116,22 @@ export function AddFolderProvider({ children }: { children: ReactNode }) {
   function confirm(ignoreGlobs: string[]) {
     if (!pendingPath) return;
     const path = pendingPath;
-    addFolder.mutate(
-      { path, config: { ...DEFAULT_CONFIG, ignore_globs: ignoreGlobs } },
-      {
-        onError: (e) => toast('error', diagnostic(e)),
-        onSuccess: (folder) => {
-          toast('success', tr('watchingToast', nameOf(path)));
-          setPendingPath(null);
-          navigate(`/folder/${folder.id}`);
-        },
-      },
-    );
+    void flow.confirm(path, ignoreGlobs, folder => {
+      toast('success', tr('watchingToast', nameOf(path)));
+      setPendingPath(null);
+      navigate('/folder/' + folder.id);
+    });
   }
 
   return (
-    <AddFolderCtx.Provider value={{ startAddFolder: () => void startAddFolder(), isAdding: addFolder.isPending }}>
+    <AddFolderCtx.Provider value={{ startAddFolder: () => void startAddFolder(), isAdding: flow.busy || addFolder.isPending }}>
       {children}
       <AddFolderDialog
         path={pendingPath}
-        isLoading={addFolder.isPending}
+        isLoading={flow.busy}
+        stopping={flow.phase === 'stopping'}
         onConfirm={confirm}
-        onCancel={() => setPendingPath(null)}
+        onCancel={() => void flow.cancel(() => setPendingPath(null))}
       />
       <DropOverlay visible={dragging} />
     </AddFolderCtx.Provider>

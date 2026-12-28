@@ -1,14 +1,14 @@
-import { diagnostic } from '@/lib/diagnostic';
+import { useFolderConfirmation } from '@/hooks/useFolderConfirmation';
 import { tr } from '@/lib/i18n';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FolderPlus, Eye, History, RotateCcw, Check, X, ArrowRight, FolderCheck } from 'lucide-react';
 import logoUrl from '../assets/logo.png';
-import { useAddFolder } from '@/hooks/useFolders';
-import { DEFAULT_CONFIG, DEFAULT_GLOBS } from '@/lib/folderDefaults';
+import { useFolders } from '@/hooks/useFolders';
+import { ScanProgress } from './ScanProgress';
+import { DEFAULT_GLOBS } from '@/lib/folderDefaults';
 import { FolderContentPicker } from './FolderContentPicker';
-import { pickFolder, formatPath } from '@/lib/tauri';
-import { useToast } from '@/context/ToastContext';
+import { formatPath } from '@/lib/tauri';
 import { Sheet } from './ui/Sheet';
 import { Button } from './ui/Button';
 import SplitText from './reactbits/SplitText';
@@ -41,13 +41,21 @@ function Progress({ step }: { step: Step }) {
 
 export function OnboardingModal({ open, onComplete }: Props) {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const [step, setStep] = useState<Step>('welcome');
   const [addedFolder, setAddedFolder] = useState<Folder | null>(null);
   const [pickedPath, setPickedPath] = useState<string | null>(null);
   const [globs, setGlobs] = useState<string[]>(DEFAULT_GLOBS);
-  const [picking, setPicking] = useState(false);
-  const addFolder = useAddFolder();
+  function reset() {
+    setPickedPath(null);
+    setAddedFolder(null);
+    setStep('welcome');
+  }
+  const flow = useFolderConfirmation(() => { if (!addedFolder) reset(); });
+  const { data: folders } = useFolders();
+  const paused = folders?.find(f => f.id === addedFolder?.id)?.paused ?? false;
+  function dismiss() {
+    void flow.cancel(() => { onComplete(); reset(); });
+  }
   const frameRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const lastHeight = useRef<number | null>(null);
@@ -70,41 +78,31 @@ export function OnboardingModal({ open, onComplete }: Props) {
     lastIndex.current = idx;
   }, [step]);
 
-  async function handlePickFolder() {
-    setPicking(true);
-    try {
-      const path = await pickFolder();
-      if (path) { setPickedPath(path); setGlobs(DEFAULT_GLOBS); }
-    } catch (e) {
-      toast('error', tr('couldNotOpenTheFolderPicker', diagnostic(e)));
-    } finally {
-      setPicking(false);
-    }
+  function handlePickFolder() {
+    void flow.pick(path => { setPickedPath(path); setGlobs(DEFAULT_GLOBS); });
   }
 
   function startWatching() {
-    if (!pickedPath) { setStep('done'); return; }
-    addFolder.mutate({ path: pickedPath, config: { ...DEFAULT_CONFIG, ignore_globs: globs } }, {
-      onSuccess: (folder) => { setAddedFolder(folder); setStep('done'); },
-      onError: (e) => toast('error', diagnostic(e)),
-    });
+    if (!pickedPath) return;
+    void flow.confirm(pickedPath, globs, folder => { setAddedFolder(folder); setStep('done'); });
   }
 
   function finish() {
-    onComplete();
+    dismiss();
     if (addedFolder) navigate(`/folder/${addedFolder.id}`);
   }
 
-  const busy = picking || addFolder.isPending;
+  const busy = flow.phase !== 'idle';
+  const stopping = flow.phase === 'stopping';
 
   return (
-    <Sheet open={open} onClose={onComplete} width={620} label={tr('welcomeToTimeFold')} dismissible={!busy}>
-      <div ref={frameRef} className="overflow-hidden">
+    <Sheet open={open} onClose={dismiss} width={620} label={tr('welcomeToTimeFold')} dismissible={!stopping && flow.phase !== 'picking'}>
+      <div ref={frameRef} className="min-h-0 overflow-y-auto overflow-x-hidden">
         <div ref={innerRef} className="px-8 pt-7 pb-7">
           {step !== 'welcome' && (
             <div className="flex items-center justify-between mb-6">
               <Progress step={step} />
-              <button onClick={onComplete} aria-label={tr('skipTheGuide')} data-tip={tr('skipTheGuide')}
+              <button onClick={dismiss} aria-label={tr('skipTheGuide')} data-tip={tr('skipTheGuide')}
                 className="press w-7 h-7 -mr-2 rounded-full grid place-items-center text-faint hover:text-foreground hover:bg-foreground/[0.07]">
                 <X size={14} />
               </button>
@@ -134,7 +132,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 <Button variant="primary" size="lg" onClick={() => setStep('intro')} trailing={<ArrowRight size={15} />} data-autofocus>
                   {tr('showMeHowItWorks')}
                 </Button>
-                <Button variant="ghost" size="lg" onClick={onComplete}>
+                <Button variant="ghost" size="lg" onClick={dismiss}>
                   {tr('skipILlFindMyWay')}
                 </Button>
               </div>
@@ -198,6 +196,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
                     <p className="text-xs text-faint font-mono truncate">{formatPath(pickedPath)}</p>
                   </div>
                   <button
+                    disabled={busy}
                     onClick={handlePickFolder}
                     className="press text-xs text-muted-foreground hover:text-foreground px-2 h-7 rounded-md hover:bg-foreground/[0.06]"
                   >
@@ -207,7 +206,7 @@ export function OnboardingModal({ open, onComplete }: Props) {
               )}
               <div className="mt-6 flex justify-between">
                 <Button variant="ghost" onClick={() => (pickedPath ? setStep('intro') : setStep('done'))}>{pickedPath ? tr('back') : tr('iLlAddOneLater')}</Button>
-                <Button variant="primary" onClick={() => setStep('ignore')} disabled={!pickedPath} trailing={<ArrowRight size={14} />}>{tr('next')}</Button>
+                <Button variant="primary" onClick={() => setStep('ignore')} disabled={!pickedPath || busy} trailing={<ArrowRight size={14} />}>{tr('next')}</Button>
               </div>
             </div>
           )}
@@ -219,11 +218,17 @@ export function OnboardingModal({ open, onComplete }: Props) {
                 {tr('skipBuildFoldersHint')}
               </p>
               <div className="mt-5">
-                <FolderContentPicker root={pickedPath} globs={globs} onChange={setGlobs} height={250} />
+                {flow.busy ? <div role="status" className="py-5 text-sm">
+                  <p>{tr(stopping ? 'stoppingFolder' : 'addingFolder')}</p>
+                  <p className="mt-2 text-muted-foreground">{tr('cancelFolderHint')}</p>
+                </div> : <FolderContentPicker key={pickedPath} root={pickedPath} globs={globs} onChange={setGlobs} height={250} />}
               </div>
-              <div className="mt-6 flex justify-between">
-                <Button variant="ghost" onClick={() => setStep('add-folder')} disabled={addFolder.isPending}>{tr('back')}</Button>
-                <Button variant="primary" onClick={startWatching} loading={addFolder.isPending} icon={<Check size={14} />}>
+              <div className="sticky bottom-0 mt-6 flex justify-between bg-surface-raised py-2">
+                <div className="flex gap-2">
+                  {!flow.busy && <Button variant="ghost" onClick={() => setStep('add-folder')}>{tr('back')}</Button>}
+                  <Button onClick={dismiss} disabled={stopping}>{tr('cancel')}</Button>
+                </div>
+                <Button variant="primary" onClick={startWatching} loading={flow.busy} icon={<Check size={14} />}>
                   {tr('startWatching')}
                 </Button>
               </div>
@@ -238,9 +243,10 @@ export function OnboardingModal({ open, onComplete }: Props) {
               <h2 className="text-xl font-semibold">{tr('youReSet')}</h2>
               <p className="text-sm text-muted-foreground mt-2 leading-relaxed max-w-[360px] mx-auto">
                 {addedFolder
-                  ? tr('watchingStarted', addedFolder.displayName)
+                  ? paused ? tr('pausedNotice', addedFolder.displayName) : tr('watchingStarted', addedFolder.displayName)
                   : tr('addAFolderFromTheSidebar')}
               </p>
+              {addedFolder && <div className="mt-4"><ScanProgress key={addedFolder.id} folderId={addedFolder.id} paused={paused} /></div>}
               <Button variant="primary" size="lg" className="mt-7 w-full" onClick={finish} trailing={<ArrowRight size={15} />} data-autofocus>
                 {addedFolder ? tr('open', addedFolder.displayName) : tr('startUsingTimeFold')}
               </Button>

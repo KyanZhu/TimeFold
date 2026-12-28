@@ -20,12 +20,17 @@ pub(crate) fn safe_relative(path: &str) -> bool {
 }
 
 pub(crate) fn recovery_manifest(
-    db: &Connection, folder: i64, point: i64,
+    db: &Connection,
+    folder: i64,
+    point: i64,
 ) -> Result<(bool, Vec<(String, u64)>), AppError> {
     let (_, _, tree) = manifest(db, folder, point, true)?;
     let complete = tree.complete();
-    let objects = tree.entries.into_values()
-        .filter_map(|e| e.hash.map(|h| (h, e.size))).collect();
+    let objects = tree
+        .entries
+        .into_values()
+        .filter_map(|e| e.hash.map(|h| (h, e.size)))
+        .collect();
     Ok((complete, objects))
 }
 use scan::{directory, scan};
@@ -59,8 +64,12 @@ struct Entry {
 
 impl Tree {
     fn validate(&self) -> Result<(), AppError> {
+        self.validate_until(&|| false)
+    }
+    fn validate_until(&self, cancelled: &impl Fn() -> bool) -> Result<(), AppError> {
         let mut keys = BTreeSet::new();
         for (path, item) in &self.entries {
+            super::hasher::checkpoint(cancelled)?;
             if path.split('/').any(|p| !scan::safe_name(p))
                 || !keys.insert(path.to_lowercase())
                 || path.rsplit_once('/').is_some_and(|(parent, _)| {
@@ -160,7 +169,8 @@ fn folder(db: &Connection, id: i64) -> Result<repo::Folder, AppError> {
 // Before unlinking any object, establish that every manifest is accounted
 // for by the pin index. This does not read or decompress unrelated blobs.
 pub(crate) fn verify_manifest_pins(db: &Connection, only: Option<i64>) -> Result<(), AppError> {
-    let mut stmt = db.prepare("SELECT folder_id,id FROM folder_points WHERE ?1 IS NULL OR folder_id=?1")?;
+    let mut stmt =
+        db.prepare("SELECT folder_id,id FROM folder_points WHERE ?1 IS NULL OR folder_id=?1")?;
     let mut rows = stmt.query([only])?;
     while let Some(row) = rows.next()? {
         manifest(db, row.get(0)?, row.get(1)?, false)?;
@@ -168,7 +178,12 @@ pub(crate) fn verify_manifest_pins(db: &Connection, only: Option<i64>) -> Result
     Ok(())
 }
 
-fn manifest(db: &Connection, folder_id: i64, id: i64, require_count: bool) -> Result<(i64, String, Tree), AppError> {
+fn manifest(
+    db: &Connection,
+    folder_id: i64,
+    id: i64,
+    require_count: bool,
+) -> Result<(i64, String, Tree), AppError> {
     let (at, source, json, checksum): (i64, String, String, String) = db.query_row(
         "SELECT created_at,source,manifest,checksum FROM folder_points WHERE folder_id=? AND id=?",
         params![folder_id, id],
@@ -363,11 +378,47 @@ fn capture_checked(
     note: Option<&str>,
     before_recheck: impl FnOnce(),
 ) -> Result<Option<i64>, AppError> {
-    capture_until(db, cas, folder_id, source, note, before_recheck, || false)
+    capture_until(
+        CaptureDb::Held(db),
+        cas,
+        folder_id,
+        source,
+        note,
+        before_recheck,
+        || false,
+    )
+}
+
+// Manual captures/restore already own the connection. Automatic captures
+// release it for both tree walks. Never publish across a changed policy,
+// a competing point or GC invalidating a verified unpinned object.
+pub(crate) enum CaptureDb<'a> {
+    Held(&'a Connection),
+    Shared(&'a std::sync::Mutex<Connection>),
+}
+
+impl CaptureDb<'_> {
+    fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T, AppError>) -> Result<T, AppError> {
+        match self {
+            Self::Held(db) => f(db),
+            Self::Shared(db) => {
+                let guard = db.lock().map_err(|_| error("db lock poisoned"))?;
+                f(&guard)
+            }
+        }
+    }
+}
+
+fn last_id(db: &Connection, id: i64) -> Result<Option<i64>, AppError> {
+    Ok(db.query_row(
+        "SELECT MAX(id) FROM folder_points WHERE folder_id=?",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn capture_until(
-    db: &Connection,
+    access: CaptureDb<'_>,
     cas: &CasStore,
     folder_id: i64,
     source: &str,
@@ -376,11 +427,23 @@ pub(crate) fn capture_until(
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<i64>, AppError> {
     cas.check_library()?;
-    let f = folder(db, folder_id)?;
+    let auto = source != "manual";
+    let overrides = |db: &Connection| {
+        auto.then(|| scan::Overrides::read(db, folder_id))
+            .transpose()
+    };
+    let (f, policy, previous, epoch) = access.with(|db| {
+        super::hasher::checkpoint(&cancelled)?;
+        Ok((
+            folder(db, folder_id)?,
+            overrides(db)?,
+            last_id(db, folder_id)?,
+            cas.removals(),
+        ))
+    })?;
     if !f.active {
         return Err(error("Folder not found"));
     }
-    let auto = source != "manual";
     if auto && (f.paused || matches!(f.config.trigger, BackupTrigger::Manual)) {
         return Ok(None);
     }
@@ -391,83 +454,91 @@ pub(crate) fn capture_until(
         return Err(error("Folder retention is zero"));
     }
     let root = Path::new(&f.path);
-    let policy = Some((db, &f, auto));
-    let tree = scan::scan_until(root, policy, &cancelled)?;
-    // Pre-register objects together. A failed scan leaves only zero-ref
-    // objects eligible for GC, even if the publish transaction rolls back.
-    {
-        let tx = db.unchecked_transaction()?;
-        {
-            let mut add = tx.prepare(
-                "INSERT OR IGNORE INTO cas_refs(content_hash,size_bytes,ref_count) VALUES (?,?,0)",
-            )?;
-            for entry in tree.entries.values() {
-                if let Some(h) = &entry.hash {
-                    add.execute(params![h, entry.size])?;
-                }
-            }
-        }
-        tx.commit()?;
-    }
+    let walk = || scan::scan_until(root, Some(&f), policy.as_ref(), &cancelled);
+    let tree = walk()?;
     let mut verified = HashMap::new();
     for (path, entry) in &tree.entries {
-        if cancelled() { return Ok(None); }
+        if cancelled() {
+            return Ok(None);
+        }
         let Some(h) = &entry.hash else { continue };
-        if verified.contains_key(h) {
+        if let Some(size) = verified.get(h) {
+            if *size != entry.size {
+                return Err(error("Invalid folder manifest"));
+            }
             continue;
         }
         if !cas.exists(h) {
             let file = root.join(path);
             directory(file.parent().unwrap())?;
             plain(&file)?;
-            let bytes = std::fs::read(file)?;
-            if hex::encode(Sha256::digest(&bytes)) != *h {
+            let (bytes, hash) = super::hasher::read_until(&file, &cancelled)?;
+            if hash != *h {
                 return Err(error("Folder changed during operation"));
             }
-            cas.put_with_compression(&bytes, f.config.compression_enabled.unwrap_or(false))?;
+            let compress = f.config.compression_enabled.unwrap_or(false);
+            if let Some(staged) = cas.stage(h, &bytes, compress, &cancelled)? {
+                access.with(|db| {
+                    super::hasher::checkpoint(&cancelled)?;
+                    db.execute("INSERT OR IGNORE INTO cas_refs(content_hash,size_bytes,ref_count) VALUES (?,?,0)",
+                        params![h, entry.size])?;
+                    cas.publish(staged)
+                })?;
+            }
         }
-        verified.insert(h.clone(), cas.get_verified(h)?.len() as u64);
+        cas.verify_until(h, entry.size, &cancelled)?;
+        verified.insert(h.clone(), entry.size);
     }
     before_recheck();
-    tree.ensure(&scan::scan_until(root, policy, &cancelled)?)?;
-    let now = repo::now_unix();
-    cas.check_library()?;
-    let tx = db.unchecked_transaction()?;
-    prune(&tx, folder_id, &f.config.retention, now)?;
-    let latest: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM folder_points WHERE folder_id=? ORDER BY id DESC LIMIT 1",
-            [folder_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let objects = verified.keys().cloned().collect::<Vec<_>>();
-    let unchanged = latest
-        .and_then(|id| read_point(&tx, cas, folder_id, id, &mut verified).ok())
-        .is_some_and(|(_, last)| last.entries == tree.entries);
-    let saved = if unchanged {
-        None
-    } else {
-        let json = serde_json::to_string(&tree)?;
-        tx.execute("INSERT INTO folder_points(folder_id,created_at,source,manifest,checksum) VALUES(?,?,?,?,'')",
-            params![folder_id,now,source,json])?;
-        let id = tx.last_insert_rowid();
-        let seal = digest(&(folder_id, id, now, source, json))?;
-        tx.execute(
-            "UPDATE folder_points SET checksum=? WHERE id=?",
-            params![seal, id],
-        )?;
-        let mut pin = tx.prepare("INSERT INTO point_objects VALUES(?,?)")?;
-        for h in objects {
-            pin.execute(params![id, h])?;
+    tree.ensure(&walk()?)?;
+    access.with(|db| {
+        if cancelled() { return Ok(None); }
+        let current = folder(db, folder_id)?;
+        if !current.active || (auto && current.paused) || current.path != f.path
+            || serde_json::to_string(&current.config)? != serde_json::to_string(&f.config)?
+            || policy != overrides(db)? || previous != last_id(db, folder_id)? || epoch != cas.removals() {
+            return Err(error("Folder changed during operation"));
         }
-        if note.is_some() {
-            set_note(&tx, folder_id, id, note)?;
-        }
-        Some(id)
-    };
-    prune(&tx, folder_id, &f.config.retention, now)?;
-    if cancelled() { return Ok(None); }
-    tx.commit()?;
-    Ok(saved)
+        let now = repo::now_unix();
+        cas.check_library()?;
+        let tx = db.unchecked_transaction()?;
+        prune(&tx, folder_id, &f.config.retention, now)?;
+        let latest: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM folder_points WHERE folder_id=? ORDER BY id DESC LIMIT 1",
+                [folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let unchanged = latest
+            .and_then(|id| manifest(&tx, folder_id, id, true).ok())
+            .is_some_and(|(_, _, last)| last.entries == tree.entries);
+        let saved = if unchanged {
+            None
+        } else {
+            let json = serde_json::to_string(&tree)?;
+            tx.execute("INSERT INTO folder_points(folder_id,created_at,source,manifest,checksum) VALUES(?,?,?,?,'')",
+                params![folder_id,now,source,json])?;
+            let id = tx.last_insert_rowid();
+            let seal = digest(&(folder_id, id, now, source, json))?;
+            tx.execute(
+                "UPDATE folder_points SET checksum=? WHERE id=?",
+                params![seal, id],
+            )?;
+            let mut pin = tx.prepare("INSERT INTO point_objects VALUES(?,?)")?;
+            for (h, size) in &verified {
+                if cancelled() { return Ok(None); }
+                tx.execute("INSERT OR IGNORE INTO cas_refs(content_hash,size_bytes,ref_count) VALUES (?,?,0)", params![h, size])?;
+                pin.execute(params![id, h])?;
+            }
+            if note.is_some() {
+                set_note(&tx, folder_id, id, note)?;
+            }
+            Some(id)
+        };
+        prune(&tx, folder_id, &f.config.retention, now)?;
+        if cancelled() { return Ok(None); }
+        tx.commit()?;
+        Ok(saved)
+    })
 }

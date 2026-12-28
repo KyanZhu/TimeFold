@@ -1,6 +1,8 @@
+use super::requests::{Request, Requests};
 use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use tauri::State;
 
 use crate::watcher::ignore::{is_protected, strip_verbatim, IgnoreMatcher};
 
@@ -20,18 +22,24 @@ pub struct DirEntryInfo {
 
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel_path = Path::new(rel);
-    if rel_path.components().any(|c| !matches!(c, Component::Normal(_))) {
+    if rel_path
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
+    {
         return Err("Invalid path".into());
     }
     Ok(root.join(rel_path))
 }
 
-fn dir_size(path: &Path, budget: &mut usize) -> Option<u64> {
+fn dir_size(path: &Path, budget: &mut usize, req: &Request) -> Option<u64> {
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        req.check().ok()?;
         let entries = fs::read_dir(&dir).ok()?;
-        for entry in entries.flatten() {
+        for entry in entries {
+            req.check().ok()?;
+            let Ok(entry) = entry else { continue };
             if *budget == 0 {
                 return None;
             }
@@ -53,7 +61,18 @@ fn dir_size(path: &Path, budget: &mut usize) -> Option<u64> {
 }
 
 pub fn list_dir(root: &Path, rel: &str, globs: &[String]) -> Result<Vec<DirEntryInfo>, String> {
+    list_until(root, rel, globs, &Request::default())
+}
+
+fn list_until(
+    root: &Path,
+    rel: &str,
+    globs: &[String],
+    req: &Request,
+) -> Result<Vec<DirEntryInfo>, String> {
+    req.check()?;
     let dir = safe_join(root, rel)?;
+    crate::storage::paths::check_components(&dir).map_err(String::from)?;
     // The picker can be opened before add_folder validates the selection.
     let real = strip_verbatim(dir.canonicalize().map_err(|e| e.to_string())?);
     if is_protected(&dir) || is_protected(&real) {
@@ -62,42 +81,119 @@ pub fn list_dir(root: &Path, rel: &str, globs: &[String]) -> Result<Vec<DirEntry
     let dir = real;
     let read = fs::read_dir(&dir).map_err(|e| format!("Couldn't read {}: {e}", dir.display()))?;
     let canonical_root = strip_verbatim(root.canonicalize().map_err(|e| e.to_string())?);
+    if !dir.starts_with(&canonical_root) {
+        return Err("Invalid path".into());
+    }
     let matcher = IgnoreMatcher::new(&canonical_root, globs);
     let mut budget = SIZE_BUDGET;
-    let mut out = Vec::new();
+    let mut sorted = std::collections::BTreeMap::new();
+    let mut count_budget = SIZE_BUDGET;
 
-    for entry in read.flatten() {
+    for entry in read {
+        req.check()?;
+        let Ok(entry) = entry else { continue };
         let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
         if crate::storage::paths::link(&meta) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let rel_path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let rel_path = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         let is_dir = meta.is_dir();
         let protected = is_protected(&path);
         let ignored = protected || matcher.is_ignored(&path, is_dir);
         let (size, items) = if protected {
             (None, None)
         } else if is_dir {
-            let items = fs::read_dir(&path).map(|r| r.count() as u32).ok();
-            let size = if ignored { None } else { dir_size(&path, &mut budget) };
+            let mut items = None;
+            if count_budget > 0 {
+                if let Ok(entries) = fs::read_dir(&path) {
+                    let mut n = 0;
+                    items = Some(0);
+                    for _ in entries {
+                        req.check()?;
+                        if count_budget == 0 {
+                            items = None;
+                            break;
+                        }
+                        count_budget -= 1;
+                        n += 1;
+                        items = Some(n);
+                    }
+                }
+            }
+            let size = if ignored {
+                None
+            } else {
+                dir_size(&path, &mut budget, req)
+            };
             (size, items)
         } else {
             (Some(meta.len()), None)
         };
-        out.push(DirEntryInfo { name, rel_path, is_dir, size, items, ignored, protected });
+        sorted.insert(
+            (!is_dir, name.to_lowercase(), sorted.len()),
+            DirEntryInfo {
+                name,
+                rel_path,
+                is_dir,
+                size,
+                items,
+                ignored,
+                protected,
+            },
+        );
     }
 
-    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    let mut out = Vec::with_capacity(sorted.len());
+    for row in sorted.into_values() {
+        req.check()?;
+        out.push(row);
+    }
+    req.check()?;
     Ok(out)
 }
 
+// Bound each WebView message, including very wide directories.
+const PAGE: usize = 1024;
+fn page(req: &Request) -> Result<Vec<DirEntryInfo>, String> {
+    req.check()?;
+    let mut rows = req.rows.lock().map_err(|_| "request lock poisoned")?;
+    let n = PAGE.min(rows.len());
+    Ok(rows.drain(..n).collect())
+}
+
 #[tauri::command]
-pub async fn list_directory(root: String, rel: String, globs: Vec<String>) -> Result<Vec<DirEntryInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || list_dir(Path::new(&root), &rel, &globs))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn list_directory(
+    root: String,
+    rel: String,
+    globs: Vec<String>,
+    token: String,
+    state: State<'_, Requests>,
+) -> Result<Vec<DirEntryInfo>, String> {
+    let req = state.get(&token, true)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = req.result.lock().map_err(|_| "request lock poisoned")?;
+        let rows = list_until(Path::new(&root), &rel, &globs, &req)?;
+        *req.rows.lock().map_err(|_| "request lock poisoned")? = rows.into();
+        page(&req)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn more_directory(
+    token: String,
+    state: State<'_, Requests>,
+) -> Result<Vec<DirEntryInfo>, String> {
+    page(state.get(&token, false)?.as_ref())
 }
 
 #[cfg(test)]
@@ -135,7 +231,10 @@ mod tests {
         assert_eq!(nm.size, None);
 
         assert!(list.iter().find(|e| e.name == "debug.log").unwrap().ignored);
-        assert_eq!(list.iter().find(|e| e.name == "README.md").unwrap().size, Some(6));
+        assert_eq!(
+            list.iter().find(|e| e.name == "README.md").unwrap().size,
+            Some(6)
+        );
     }
 
     #[test]
@@ -172,7 +271,13 @@ mod tests {
         let dir = tree();
         let globs = vec!["node_modules/".to_string(), "!/node_modules/".to_string()];
         let list = list_dir(dir.path(), "", &globs).unwrap();
-        assert!(!list.iter().find(|e| e.name == "node_modules").unwrap().ignored);
+        assert!(
+            !list
+                .iter()
+                .find(|e| e.name == "node_modules")
+                .unwrap()
+                .ignored
+        );
     }
 
     #[test]
@@ -187,6 +292,6 @@ mod tests {
     fn size_gives_up_on_huge_folders() {
         let dir = tree();
         let mut budget = 1;
-        assert_eq!(dir_size(dir.path(), &mut budget), None);
+        assert_eq!(dir_size(dir.path(), &mut budget, &Request::default()), None);
     }
 }

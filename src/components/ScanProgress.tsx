@@ -4,6 +4,12 @@ import { tr, locale } from '@/lib/i18n';
 import { onScanProgress } from '@/lib/events';
 import type { ScanProgressPayload } from '@/lib/types';
 import { Spinner } from './ui/Spinner';
+import { Button } from './ui/Button';
+import { Pause } from 'lucide-react';
+import { useIsMutating } from '@tanstack/react-query';
+import { useToggleFolderPause } from '@/hooks/useFolders';
+import { useToast } from '@/context/ToastContext';
+import { diagnostic } from '@/lib/diagnostic';
 
 const labels = {
   pending: 'fileScanPending', running: 'fileScanRunning', paused: 'fileScanPaused',
@@ -11,6 +17,15 @@ const labels = {
 } as const;
 
 export function ScanProgress({ folderId, paused }: { folderId: number; paused: boolean }) {
+  const pause = useToggleFolderPause();
+  const { toast } = useToast();
+  const stopping = useIsMutating({
+    mutationKey: ['pause-folder'],
+    predicate: m => {
+      const job = m.state.variables as { id: number; paused: boolean };
+      return job?.id === folderId && job.paused;
+    },
+  }) > 0;
   const [progress, setProgress] = useState<ScanProgressPayload | null>(null);
   const [unavailable, setUnavailable] = useState(false);
 
@@ -49,6 +64,7 @@ export function ScanProgress({ folderId, paused }: { folderId: number; paused: b
     };
   }, [folderId, paused]);
 
+  if (stopping) return <p role="status" className="px-6 pb-3 text-xs">{tr('stoppingFolder')}</p>;
   if (unavailable) return <p role="status" className="px-6 pb-3 text-xs">{tr('fileScanReadError')}</p>;
   if (!progress?.status) return null;
   const status = paused ? 'paused' : progress.status;
@@ -65,6 +81,11 @@ export function ScanProgress({ folderId, paused }: { folderId: number; paused: b
         <span>{number(scanned)} {tr('of')} {number(total)}</span>
       </>}
       <span>{tr('fileScanCounts', number(succeeded), number(skipped), number(failed))}</span>
+      {busy && <Button size="sm" icon={<Pause size={13} />} data-tip={tr('pauseScanHint')}
+        onClick={() => pause.mutate({ id: folderId, paused: true }, {
+          onSuccess: folder => toast('info', tr('pausedNotice', folder.displayName)),
+          onError: e => toast('error', diagnostic(e)),
+        })}>{tr('pauseScan')}</Button>}
       {incomplete && <span className="basis-full">{tr('fileScanRetry')}</span>}
     </div>
   );

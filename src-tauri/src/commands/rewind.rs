@@ -20,7 +20,7 @@ pub struct RewindResult {
     pub restored_snapshot_id: i64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_diff(
     snapshot_id: i64,
     against_current: bool,

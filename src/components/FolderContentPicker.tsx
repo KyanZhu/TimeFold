@@ -1,6 +1,6 @@
 import { diagnostic } from '@/lib/diagnostic';
 import { tr, locale } from '@/lib/i18n';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight, Plus, RotateCcw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { listDirectory } from '@/lib/tauri';
@@ -39,51 +39,66 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
   const [loading, setLoading] = useState<Set<string>>(new Set(['']));
   const [custom, setCustom] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const globKey = globs.join('\n');
+  const globKey = JSON.stringify(globs);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
-  const request = useRef(0);
+  const jobs = useRef(new Map<string, AbortController>());
 
-  const load = useCallback(async (dirs: string[], currentGlobs: string[], refresh: boolean) => {
-    if (refresh) request.current++;
-    const id = request.current;
-    setLoading((s) => new Set([...s, ...dirs]));
-    const results = await Promise.all(dirs.map((d) =>
-      listDirectory(root, d, currentGlobs).then((r) => ({ d, r, e: null as string | null })).catch((e) => ({ d, r: null, e: diagnostic(e) }))));
-    setLoading((s) => { const n = new Set(s); dirs.forEach((d) => n.delete(d)); return n; });
-    if (id !== request.current) return;
-    setChildren((prev) => {
-      const next = new Map(prev);
-      for (const { d, r } of results) if (r) next.set(d, r);
-      return next;
-    });
-    setErrors((prev) => {
-      const next = new Map(prev);
-      for (const { d, e } of results) { if (e) next.set(d, e); else next.delete(d); }
-      return next;
-    });
+  const load = useCallback(async (dir: string, currentGlobs: string[]) => {
+    jobs.current.get(dir)?.abort();
+    const job = new AbortController();
+    jobs.current.set(dir, job);
+    setLoading((s) => new Set(s).add(dir));
+    try {
+      const entries = await listDirectory(root, dir, currentGlobs, job.signal);
+      if (job.signal.aborted) return;
+      setChildren((prev) => new Map(prev).set(dir, entries));
+      setErrors((prev) => { const next = new Map(prev); next.delete(dir); return next; });
+    } catch (e) {
+      if (job.signal.aborted) return;
+      setErrors((prev) => new Map(prev).set(dir, diagnostic(e)));
+      setChildren((prev) => { const next = new Map(prev); next.delete(dir); return next; });
+    } finally {
+      if (jobs.current.get(dir) === job) {
+        jobs.current.delete(dir);
+        setLoading((s) => { const next = new Set(s); next.delete(dir); return next; });
+      }
+    }
   }, [root]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setChildren(new Map());
+    setErrors(new Map());
     setExpanded(new Set());
+    setLoading(new Set(['']));
   }, [root]);
 
-  useEffect(() => {
-    const t = setTimeout(() => void load(['', ...expandedRef.current], globs, true), 120);
-    return () => clearTimeout(t);
+  useLayoutEffect(() => {
+    const active = jobs.current;
+    const t = setTimeout(() => {
+      for (const dir of ['', ...expandedRef.current]) void load(dir, globs);
+    }, 120);
+    return () => {
+      clearTimeout(t);
+      active.forEach(job => job.abort());
+      active.clear();
+    };
   }, [root, globKey, load]);
 
   function toggleExpand(dir: string) {
-    setExpanded((s) => {
-      const n = new Set(s);
-      if (n.has(dir)) n.delete(dir);
-      else {
-        n.add(dir);
-        if (!children.has(dir)) void load([dir], globs, false);
+    const next = new Set(expanded);
+    if (next.has(dir)) {
+      for (const key of next) {
+        if (key === dir || key.startsWith(dir + '/')) {
+          next.delete(key);
+          jobs.current.get(key)?.abort();
+        }
       }
-      return n;
-    });
+    } else {
+      next.add(dir);
+      void load(dir, globs);
+    }
+    setExpanded(next);
   }
 
   const rows = useMemo<Row[]>(() => {
@@ -143,7 +158,6 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
       const affected = e.relPath === entry.relPath || e.relPath.startsWith(inside) || (!nowIgnored && entry.relPath.startsWith(`${e.relPath}/`));
       return affected && !e.protected ? { ...e, ignored: nowIgnored } : e;
     })])));
-    request.current++;
     onChange(next);
   }
 
@@ -220,7 +234,7 @@ export function FolderContentPicker({ root, globs, onChange, height = 340, showP
         </div>
         <div ref={scrollRef} className="overflow-y-auto overflow-x-hidden px-1.5 py-1.5 scroll-fade-y" style={{ height }} role="tree" aria-label={tr('folderContents')}>
           {rootLoading ? (
-            <div className="h-full grid place-items-center"><Spinner size={16} className="text-faint" /></div>
+            <div className="h-full grid place-items-center"><span role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner size={16} />{tr('readingFolder')}</span></div>
           ) : (
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((v) => {
