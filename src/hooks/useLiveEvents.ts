@@ -37,8 +37,14 @@ export function useLiveEvents() {
     }
 
     const unsubs = [
-      events.onScanProgress(({ folder_id, scanned, total }) => {
-        if (scanned === total) void refreshFolderQuery('files', folder_id);
+      events.onScanProgress(({ folder_id, status }) => {
+        if (status === 'running' || status === 'pending') return;
+        void refreshFolderQuery('files', folder_id);
+        if (openFolderRef.current === folder_id) {
+          qc.invalidateQueries({ queryKey: ['snapshots'] });
+          qc.invalidateQueries({ queryKey: ['line-stats'] });
+        }
+        qc.invalidateQueries({ queryKey: ['activity', folder_id] });
       }),
       events.onFolderPoint((folderId) => {
         void refreshFolderQuery('folder-timeline', folderId);

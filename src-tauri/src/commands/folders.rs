@@ -1,9 +1,9 @@
 use crate::config::FolderConfig;
 use crate::db::repo::{self, Folder};
-use crate::watcher::{ignore, supervisor};
+use crate::watcher::{ignore, scan, supervisor};
+use crate::events::{emit_scan_progress, FolderScanProgress};
 use crate::AppState;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 fn normalize_canonical(path: PathBuf) -> String {
@@ -67,10 +67,12 @@ pub async fn add_folder<R: tauri::Runtime>(
         .supervisor
         .lock()
         .map_err(|_| "supervisor lock poisoned")?;
+    sup.accepting()?;
     let (folder, first_add) = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
         state.cas.check_library()?;
-        let existing = repo::get_folder_by_path(&conn, &canonical_str)?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let existing = repo::get_folder_by_path(&tx, &canonical_str)?;
         let first_add = existing.is_none();
         let folder = match existing {
             Some(f) if f.active && f.deleted_at.is_none() => {
@@ -79,17 +81,19 @@ pub async fn add_folder<R: tauri::Runtime>(
                 ));
             }
             Some(f) => {
-                repo::revive_folder(&conn, f.id, &config)?;
-                monitored_folder(&conn, f.id)?
+                repo::revive_folder(&tx, f.id, &config)?;
+                monitored_folder(&tx, f.id)?
             }
             None => {
                 let display_name = folder_path
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| path.clone());
-                repo::insert_folder(&conn, &canonical_str, &display_name, &config)?
+                repo::insert_folder(&tx, &canonical_str, &display_name, &config)?
             }
         };
+        scan::queue(&tx, &folder)?;
+        tx.commit().map_err(|e| e.to_string())?;
         supervisor::purge_protected_files(&conn, &state.cas, folder.id, Path::new(&folder.path));
         (folder, first_add)
     };
@@ -101,18 +105,22 @@ pub async fn add_folder<R: tauri::Runtime>(
         folder_id,
         folder_path.clone(),
         config.clone(),
-        Arc::clone(&db),
-        Arc::clone(&cas),
+        db.clone(),
+        cas.clone(),
         app.clone(),
         first_add,
     );
-    tokio::task::spawn_blocking(move || {
-        if let Err(e) =
-            supervisor::scan_on_add(folder_id, &folder_path, &config, &db, &cas, &app, first_add, &stop)
-        {
-            tracing::warn!("initial_scan failed for folder {folder_id}: {e}");
-        }
-    });
+    // Explicit add still seeds manual folders once. Manual watches never
+    // enqueue automatic work on restart, resume or config changes.
+    if matches!(config.trigger, crate::config::BackupTrigger::Manual) {
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = supervisor::scan_on_add(
+                folder_id, &folder_path, &config, &db, &cas, &app, first_add, &stop,
+            ) {
+                tracing::warn!("Initial scan failed for folder {folder_id}: {e}");
+            }
+        });
+    }
     Ok(folder)
 }
 
@@ -133,14 +141,18 @@ pub async fn update_folder_config<R: tauri::Runtime>(
         .supervisor
         .lock()
         .map_err(|_| "supervisor lock poisoned")?;
+    sup.accepting()?;
     let folder = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
         let mut folder = monitored_folder(&conn, id)?;
         ignore::check_watch(Path::new(&folder.path))?;
-        repo::update_folder_config(&conn, id, &config)?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        repo::update_folder_config(&tx, id, &config)?;
+        folder.config = config.clone();
+        scan::queue(&tx, &folder)?;
+        tx.commit().map_err(|e| e.to_string())?;
         // Invalidate queued manual work even when paused (no restart below).
         sup.stop_folder(id);
-        folder.config = config.clone();
         folder
     };
 
@@ -173,6 +185,7 @@ pub async fn remove_folder(id: i64, state: State<'_, AppState>) -> Result<(), St
         .supervisor
         .lock()
         .map_err(|_| "supervisor lock poisoned")?;
+    sup.accepting()?;
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     state.cas.check_library()?;
     // Commit first. A failed write must leave the live watch untouched.
@@ -192,15 +205,26 @@ pub async fn toggle_folder_pause<R: tauri::Runtime>(
         .supervisor
         .lock()
         .map_err(|_| "supervisor lock poisoned")?;
+    sup.accepting()?;
     let folder = {
         let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
         let mut folder = monitored_folder(&conn, id)?;
+        if folder.paused == paused { return Ok(folder); }
         if !paused {
             ignore::check_watch(Path::new(&folder.path))?;
+            let json: String = conn.query_row("SELECT config_json FROM folders WHERE id=?", [id], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            folder.config = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            ignore::IgnoreMatcher::checked(Path::new(&folder.path), &folder.config.ignore_globs)?;
         }
-        repo::toggle_folder_pause(&conn, id, paused)?;
-        sup.stop_folder(id);
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        repo::toggle_folder_pause(&tx, id, paused)?;
         folder.paused = paused;
+        let progress = scan::queue(&tx, &folder)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        sup.stop_folder(id);
+        drop(conn);
+        emit_scan_progress(&app, progress);
         folder
     };
     if !paused {
@@ -214,4 +238,14 @@ pub async fn toggle_folder_pause<R: tauri::Runtime>(
         );
     }
     Ok(folder)
+}
+
+#[tauri::command]
+pub async fn get_folder_scan_progress(
+    id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<FolderScanProgress>, String> {
+    let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
+    let folder = monitored_folder(&conn, id)?;
+    scan::progress(&conn, &folder).map_err(Into::into)
 }

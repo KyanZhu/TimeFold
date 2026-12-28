@@ -173,7 +173,7 @@ pub async fn rewind_to<R: tauri::Runtime>(
             .ok_or_else(|| "Folder not found".to_string())?;
 
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
-        (abs, file, snapshot.content_hash, folder.config, supervisor.begin_recovery(folder.id))
+        (abs, file, snapshot.content_hash, folder.config, supervisor.begin_recovery(folder.id)?)
     };
 
     let db = state.db_arc();

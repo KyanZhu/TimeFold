@@ -5,7 +5,7 @@ use crate::{
     config::BackupTrigger,
     db::repo::{self, Folder},
     snapshot::folder,
-    watcher::supervisor,
+    watcher::scan,
     AppState,
 };
 use rusqlite::{params, TransactionBehavior};
@@ -62,6 +62,7 @@ pub async fn restore_monitoring<R: tauri::Runtime>(
 ) -> Response<Folder> {
     let s = storage.lock().map_err(|_| CHANGED)?;
     let mut sup = state.supervisor.lock().map_err(|_| CHANGED)?;
+    sup.accepting()?;
     let mut db = state.db.lock().map_err(|_| CHANGED)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -82,7 +83,7 @@ pub async fn restore_monitoring<R: tauri::Runtime>(
     ignore::IgnoreMatcher::checked(&root, &f.config.ignore_globs)?;
     let manual = matches!(f.config.trigger, BackupTrigger::Manual);
     let (send, ready) = std::sync::mpsc::channel();
-    let stop = sup.register(
+    sup.register(
         id,
         root.clone(),
         f.config.clone(),
@@ -102,6 +103,7 @@ pub async fn restore_monitoring<R: tauri::Runtime>(
             return fail(STALE);
         }
         active(&s, &state, &tx)?;
+        if !manual { scan::queue(&tx, &f)?; }
         tx.commit()?;
         Ok(())
     };
@@ -110,18 +112,6 @@ pub async fn restore_monitoring<R: tauri::Runtime>(
         return Err(e.into());
     }
     f.active = true;
-    if !manual {
-        let db = state.db_arc();
-        let cas = state.cas.clone();
-        let config = f.config.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(e) =
-                supervisor::scan_on_add(id, &root, &config, &db, &cas, &app, false, &stop)
-            {
-                tracing::warn!("Rescan failed for folder {id}: {e}");
-            }
-        });
-    }
     Ok(f)
 }
 
@@ -194,6 +184,7 @@ pub async fn preview_trash(
 ) -> Response<Preview> {
     let s = storage.lock().map_err(|_| CHANGED)?;
     let mut sup = state.supervisor.lock().map_err(|_| CHANGED)?;
+    sup.accepting()?;
     let db = state.db.lock().map_err(|_| CHANGED)?;
     let tx = db.unchecked_transaction().map_err(AppError::from)?;
     active(&s, &state, &tx)?;
@@ -250,6 +241,7 @@ fn erase(
             [format!("trash.floor.{table}")])?;
     }
     tx.execute("DELETE FROM activity_log WHERE folder_id=?", [id])?;
+    tx.execute("DELETE FROM app_settings WHERE key=?", [scan::key(id)])?;
     if tx.execute(
         "DELETE FROM folders WHERE id=? AND active=0 AND paused=0 AND deleted_at IS NULL",
         [id],
@@ -330,6 +322,7 @@ pub async fn delete_trash(
 ) -> Response<bool> {
     let s = storage.lock().map_err(|_| CHANGED)?;
     let mut sup = state.supervisor.lock().map_err(|_| CHANGED)?;
+    sup.accepting()?;
     let mut db = state.db.lock().map_err(|_| CHANGED)?;
     let (token, hash) = sup.trash_previews.remove(&plan.id).ok_or(STALE)?;
     if token != plan.token || sup.recovering(plan.id) {

@@ -259,7 +259,9 @@ export function FolderDetail() {
       </div>
 
       {archived && folder && <TrashActions key={folder.id} folder={folder} />}
-      {!archived && folderId != null && <ScanProgress folderId={folderId} />}
+      {!archived && folderId != null && folder && folder.config.trigger.type !== 'Manual' && (
+        <ScanProgress key={folderId} folderId={folderId} paused={isPaused} />
+      )}
 
       <div ref={contentRef} className="flex-1 min-h-0 flex border-t border-[hsl(var(--line))]">
         {tab === 'timeline' && folder && (

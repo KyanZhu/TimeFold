@@ -16,11 +16,29 @@ pub struct FileRenamed {
     pub new_path: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanStatus {
+    Pending,
+    Running,
+    Paused,
+    Partial,
+    Failed,
+    Complete,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FolderScanProgress {
     pub folder_id: i64,
+    pub created_at: i64,
+    pub generation: u64,
+    pub status: ScanStatus,
     pub scanned: u64,
     pub total: u64,
+    pub succeeded: u64,
+    pub skipped: u64,
+    pub failed: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

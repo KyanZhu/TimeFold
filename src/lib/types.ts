@@ -130,6 +130,12 @@ export interface FileRenamedPayload {
 
 export interface ScanProgressPayload {
   folder_id: number;
+  created_at: number;
+  generation: number;
+  status: 'pending' | 'running' | 'paused' | 'partial' | 'failed' | 'complete';
+  succeeded: number;
+  skipped: number;
+  failed: number;
   scanned: number;
   total: number;
 }

@@ -379,17 +379,6 @@ pub fn list_files_paged(conn: &Connection, folder_id: i64, limit: u32, offset: u
 }
 
 
-pub fn scan_state(conn: &Connection, folder_id: i64) -> Result<std::collections::HashMap<String, i64>, AppError> {
-    let mut stmt = conn.prepare(
-        "SELECT rel_path, last_modified FROM files WHERE folder_id = ?1 AND deleted_at IS NULL",
-    )?;
-    let map = stmt
-        .query_map(params![folder_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(map)
-}
-
 pub fn get_file_by_path(
     conn: &Connection,
     folder_id: i64,
@@ -526,7 +515,7 @@ pub fn snapshot_id_for_hash(conn: &Connection, file_id: i64, hash: &str) -> Resu
 pub fn get_latest_snapshot(conn: &Connection, file_id: i64) -> Result<Option<Snapshot>, AppError> {
     conn.query_row(
         "SELECT id, file_id, content_hash, size_bytes, delta_bytes, source, created_at, note
-         FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+         FROM snapshots WHERE file_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
         params![file_id],
         map_snapshot,
     )
