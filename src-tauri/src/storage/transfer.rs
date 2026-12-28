@@ -17,7 +17,8 @@ fn collect(base: &Path, rel: &Path, out: &mut Inventory) -> Result<()> {
         .map_err(|e| AppError::Other(format!("Read directory / 读取目录 {}: {e}", dir.display())))?
     {
         let path = rel.join(entry?.file_name());
-        if path == Path::new(LOG)
+        if path == Path::new(whole::META)
+            || path == Path::new(LOG)
             || path == Path::new(MARKER)
             || [
                 "db.sqlite",
@@ -262,7 +263,12 @@ pub(super) fn transfer(source: &Library, plan: &Plan) -> Result<Connection> {
         paths::check_components(parent)?;
         fs::create_dir(target)?;
     }
-    paths::check_components(target)?;
+    let _root = paths::pin(target)?;
+    if (!plan.default || empty.is_some())
+        && paths::identity(target)? != empty.unwrap_or(&plan.directory_id)
+    {
+        return fail(CHANGED);
+    }
     if fs::read_dir(target)?.next().is_some() {
         return fail(NONEMPTY);
     }

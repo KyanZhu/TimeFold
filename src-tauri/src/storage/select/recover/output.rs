@@ -2,27 +2,7 @@ use super::*;
 use rusqlite::{params, params_from_iter, types::ToSqlOutput};
 use std::io::{self, Read};
 
-// Bind directory names to their original objects across creation on Windows.
-// Never recursively remove a failed destination. Its sentinel is permanent.
-fn pin(dir: &Path) -> Result<fs::File> {
-    paths::check_components(dir)?;
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::*;
-        options
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    let file = options.open(dir)?;
-    let m = file.metadata()?;
-    if paths::link(&m) || !m.is_dir() {
-        return Err(changed());
-    }
-    Ok(file)
-}
+use crate::storage::paths::pin;
 
 impl Review {
     fn objects(&self, ids: &BTreeSet<i64>) -> BTreeSet<&String> {
@@ -105,6 +85,7 @@ impl Review {
             files.insert(path);
         }
         let mut verified = None;
+        let mut expected_stamp = None;
         let index = if evidence {
             let index = root.join("history-unknown.json");
             let bytes = self.evidence(plan)?;
@@ -131,6 +112,26 @@ impl Review {
             {
                 return Err(changed());
             }
+            let closed = if s.whole.is_some() {
+                closed.finish(Ok(()))?;
+                let dest = existing(root)?;
+                dest.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;")?;
+                if transfer::database_hash(&db)? != transfer::database_hash(&dest)? {
+                    return Err(changed());
+                }
+                whole::create(&dest, &plan.library, "recovery", None)?;
+                drop(dest);
+                let records = root.join(whole::META);
+                files.insert(records.join(whole::JOURNAL));
+                files.insert(records.join(whole::RECEIPT));
+                dirs.insert(records.clone(), pin(&records)?);
+                let check = snapshot::open(s, root)?;
+                whole::verify(&check.conn, &plan.library, true)?;
+                expected_stamp = Some(whole::stamp(&plan.library)?);
+                check
+            } else {
+                closed
+            };
             verified = Some(s.inspect(&closed.conn, plan.library.clone(), active.is_none())?);
             index
         };
@@ -185,7 +186,12 @@ impl Review {
             }
         }
         let (_, _source_guards) = final_review.view.release(Ok(()))?;
-        transfer::finish_copy(&plan.library)?;
+        if let Some(expected) = expected_stamp {
+            if whole::stamp(&plan.library)? != expected {
+                return Err(changed());
+            }
+        }
+        whole::finish(&plan.library)?;
         paths::sync_dir(parent)?;
         Ok(verified)
     }

@@ -17,6 +17,7 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
     case 'storage_location': return source;
     case 'storage_paths': return {preferred:'D:\\TimeFold\\data', legacy:target.path};
     case 'plugin:dialog|open': return window.pick;
+    case 'preview_storage': throw 'storageLocationLost';
     case 'preview_library':
       if (args.chosen !== target.path) throw 'Missing db.sqlite';
       if (window.fail) throw window.fail;
@@ -25,6 +26,7 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
         latest:1798372800000, recovery:['offline','conflict'].includes(window.mode),
         conflict:window.mode==='conflict' ? {generations:[2,2]} : undefined, digest:'approved', identity:['original']};
     case 'storage_ready':
+      if (window.mode === 'lost') throw 'storageLocationLost';
       if (window.mode === 'blank') throw 'storageWalIndexBlank|TFW1 w=16512 s=32768 p=4096 i=-1 f=4 c=4 b=0';
       if (window.mode === 'absent') throw 'storageWalIndexAbsent|TFW1 w=16512 s=-1 p=4096 i=-1 f=4 c=4 b=0';
       if (window.mode === 'conflict') throw 'storageConflict:\nD:\\TimeFold\\data\nD:\\Fixture\\ZFileTimeMachine\\data';
@@ -50,6 +52,9 @@ def verify(browser, zh):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.route("**/*", serve)
     page.add_init_script(MOCK + STORAGE + ("window.lang='zh-CN';" if zh else ""))
+    page.goto("https://fixture.invalid/index.html?lost")
+    expect(page.get_by_role("alert")).to_contain_text("上次使用的库" if zh else "last library")
+    expect(page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")).to_be_enabled()
     page.goto("https://fixture.invalid/index.html?fresh")
     expect(page.get_by_role("dialog")).to_be_visible()
     assert not page.evaluate("calls.some(c=>['preview_library','storage_paths','select_library','plugin:dialog|open'].includes(c.cmd))")
@@ -68,6 +73,13 @@ def verify(browser, zh):
     page.evaluate("window.pick='wrong'")
     pick.click()
     expect(page.get_by_role("alert")).to_contain_text("Missing db.sqlite")
+    move = page.get_by_role("button", name="迁移数据库" if zh else "Migrate database")
+    move.click()
+    expect(page.get_by_role("alert")).to_have_count(1)
+    expect(page.get_by_role("alert")).to_contain_text("上次使用的库" if zh else "last library")
+    page.evaluate("window.pick=null")
+    pick.click()
+    expect(page.get_by_role("alert")).to_have_count(0)
     page.evaluate("window.pick=window.libraryRoot")
     pick.click()
     dialog = page.get_by_role("alertdialog")

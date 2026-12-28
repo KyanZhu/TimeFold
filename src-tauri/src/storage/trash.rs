@@ -28,6 +28,9 @@ fn active(s: &Storage, state: &AppState, db: &Connection) -> Result<()> {
         return fail(CHANGED);
     }
     lib.check()?;
+    if s.whole.is_some() {
+        return s.local_ready(db);
+    }
     let saved = Storage::read_log(&s.default, s.origins.is_some())?
         .ok_or_else(|| AppError::Other(CHANGED.into()))?;
     if saved.seq != s.seq || saved.record != s.record {
@@ -103,7 +106,9 @@ pub async fn restore_monitoring<R: tauri::Runtime>(
             return fail(STALE);
         }
         active(&s, &state, &tx)?;
-        if !manual { scan::queue(&tx, &f)?; }
+        if !manual {
+            scan::queue(&tx, &f)?;
+        }
         tx.commit()?;
         Ok(())
     };

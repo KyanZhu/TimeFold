@@ -5,17 +5,20 @@ import { tr } from '@/lib/i18n';
 import { pickFolder, storageLocation, previewStorage, migrateStorage, type StoragePlan } from '@/lib/tauri';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
+import { selectionProblem } from './LibraryDiagnostic';
 import { SelectLibrary } from './SelectLibrary';
 import { Group } from './Group';
 import { capacity } from '@/lib/storageCapacity';
 
 export function StorageLocation({ dirty }: { dirty: boolean }) {
   const { data, error } = useQuery({ queryKey: ['storage-location'], queryFn: storageLocation });
+  const [attempt, setAttempt] = useState(0);
   const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<StoragePlan>();
   const [failure, setFailure] = useState('');
   async function preview(useDefault: boolean) {
+    setAttempt(n => n + 1);
     setFailure('');
     setBusy(true);
     try {
@@ -58,12 +61,15 @@ export function StorageLocation({ dirty }: { dirty: boolean }) {
             <p className="text-xs leading-relaxed text-muted-foreground">{tr('migrationDetail')}</p>
           </div>
           <div className="pt-3 border-t border-[hsl(var(--line))]">
-            <SelectLibrary disabled={dirty || busy || !!error} onBusy={setSelecting} />
+            <SelectLibrary disabled={dirty || busy || !!error} key={attempt} onBusy={value => {
+              if (value) setFailure('');
+              setSelecting(value);
+            }} />
           </div>
         </>}
         {dirty && <p className="text-xs">{tr('saveBeforeMigration')}</p>}
         {busy && !plan && <p role="status" className="text-xs">{tr('checkingStorage')}</p>}
-        {(error || failure) && <p role="alert" className="text-xs text-destructive break-words select-text">{tr('storageCheckFailed', failure || error)}</p>}
+        {(error || failure) && <p role="alert" className="text-xs text-destructive break-words select-text">{tr('storageCheckFailed', selectionProblem(failure || String(error)).message)}</p>}
       </div>
       <ConfirmDialog open={!!plan} title={tr('confirmMigration')} confirmLabel={tr('scheduleMigration')}
         icon={<HardDrive size={18} />} loading={busy} onConfirm={() => void confirm()} onCancel={() => setPlan(undefined)}>

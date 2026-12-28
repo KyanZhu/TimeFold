@@ -3,6 +3,7 @@
 //! only when the user confirms a read-only preview. Never bootstrap it.
 use super::*;
 
+#[cfg(test)]
 const CONFLICT: &str = "storageConflict";
 const RECORDS: &str = "storageRecordsInvalid";
 const PENDING: &str = "storageOperationPending";
@@ -68,6 +69,9 @@ impl Storage {
     }
 
     pub(super) fn protected_controls(&self) -> Vec<PathBuf> {
+        if let Some(local) = &self.whole {
+            return vec![local.preference.clone()];
+        }
         let Some(origins) = &self.origins else {
             return Vec::new();
         };
@@ -85,6 +89,7 @@ impl Storage {
     }
 
     // Display paths only as optional hints. Never use them as a selection.
+    #[cfg(test)]
     fn conflict(legacy: &Path, preferred: &Path, reason: &str) -> AppError {
         let mut hints = vec![];
         for control in [preferred, legacy] {
@@ -167,6 +172,7 @@ impl Storage {
             default: false,
         };
         Ok(Self {
+            whole: None,
             default,
             preferred: preferred.into(),
             legacy: None,
@@ -206,6 +212,7 @@ impl Storage {
         self.commit(plan.target.clone(), Phase::Selecting(plan))
     }
 
+    #[cfg(test)]
     pub(super) fn start_choice(
         legacy: &Path,
         preferred: &Path,

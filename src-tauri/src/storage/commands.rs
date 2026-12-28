@@ -169,7 +169,7 @@ fn selection_storage<T>(
         return Err(CHANGED.to_owned());
     }
     let (legacy, local) = storage_roots()?;
-    let mut storage = Storage::diagnosis_context(&legacy, &local)?;
+    let mut storage = Storage::library_context(&legacy, &local)?;
     if storage.resolving() {
         return action(&mut storage, None).map_err(select::conflict_error);
     }
@@ -221,7 +221,7 @@ async fn recovery_action<T: Send + 'static>(
             return Err(CHANGED.to_owned());
         }
         let (legacy, local) = storage_roots()?;
-        let s = Storage::diagnosis_context(&legacy, &local)?;
+        let s = Storage::library_context(&legacy, &local)?;
         action(&mut session, &s, None).map_err(select::selection_error).map_err(String::from)
     })
     .await
@@ -379,7 +379,7 @@ fn storage_roots() -> Response<(PathBuf, PathBuf)> {
 
 fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
     let (legacy, local) = storage_roots()?;
-    let (storage, conn, notice) = Storage::discover(&legacy, &local).map_err(String::from)?;
+    let (storage, conn, notice) = Storage::launch_library(&legacy, &local).map_err(String::from)?;
     let library = start_monitoring(app, storage, conn, notice.as_ref())?;
     let app = app.clone();
     std::thread::spawn(move || {
@@ -409,13 +409,20 @@ pub(super) fn start_monitoring<R: tauri::Runtime>(
     conn: Connection,
     notice: Option<&Notice>,
 ) -> Response<Library> {
-    ignore::protect_path(&receipts(&storage.default));
+    if storage.whole.is_none() {
+        ignore::protect_path(&receipts(&storage.default));
+    }
     for path in storage.protected_controls() {
         ignore::protect_path(&path);
     }
     for lib in storage.libraries() {
-        ignore::protect_path(&lib.path);
-        ignore::protect_path(&receipts(&lib.path));
+        if storage.whole.is_some() {
+            ignore::protect_literal(&lib.path);
+            ignore::protect_literal(&receipts(&lib.path));
+        } else {
+            ignore::protect_path(&lib.path);
+            ignore::protect_path(&receipts(&lib.path));
+        }
     }
     let library = storage.record.active.clone();
     let data_dir = library.path.clone();

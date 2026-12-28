@@ -11,6 +11,8 @@ fn occupied(path: &Path) -> Result<bool> {
 }
 
 impl Storage {
+    // Reproduce released v1 installations for compatibility and upgrade tests.
+    #[cfg(test)]
     pub(super) fn discover(
         legacy: &Path,
         local: &Path,
@@ -66,6 +68,9 @@ impl Storage {
 
     pub(super) fn at_default(&self) -> bool {
         let active = &self.record.active;
+        if self.whole.is_some() {
+            return active.default;
+        }
         active.path == self.preferred
             || (active.default && active.path.parent() == Some(&self.preferred))
     }
@@ -89,7 +94,25 @@ impl Storage {
                 return fail(format!("{CONFLICT}: {}", parent.display()));
             }
         }
-        let retained = self.libraries().find(|lib| lib.path == *root);
+        if self.whole.is_some() && occupied(root)? {
+            // Keep a retained library intact. Never nest another database inside it.
+            let parent = root
+                .parent()
+                .ok_or_else(|| AppError::Other(CHANGED.into()))?;
+            let target = parent.join(format!("library-{id}"));
+            paths::check_components(&target)?;
+            if target.try_exists()?
+                || paths::overlaps(&target, &self.record.active.path)
+                || ignore::is_protected(&target)
+                || !ignore::protected_prefixes_in(&target).is_empty()
+            {
+                return fail(CHANGED);
+            }
+            return Ok((target, parent.to_owned(), paths::identity(parent)?));
+        }
+        let retained = self
+            .libraries()
+            .find(|lib| self.whole.is_none() && lib.path == *root);
         let target = if let Some(lib) = retained {
             // A previous verified default is never overwritten or merged.
             lib.check()?;

@@ -240,6 +240,9 @@ impl Storage {
     }
 
     pub(in crate::storage) fn ready_for_review(&self) -> Result<()> {
+        if self.whole.is_some() && self.record.phase == Phase::Ready {
+            return self.local_records();
+        }
         if self.resolving() && self.record.phase == Phase::Unresolved {
             return Ok(());
         }
@@ -320,8 +323,10 @@ impl Storage {
     fn review(&self, active: Option<&Connection>, root: &Path, token: String) -> Result<Review> {
         self.ready_for_review()?;
         let root = paths::directory(root)?;
-        for path in [root.join(LOG), root.join(COPYING), receipts(&root)] {
-            paths::check_components(&path)?;
+        paths::check_components(&root.join(COPYING))?;
+        if !whole::present(&root)? {
+            paths::check_components(&root.join(LOG))?;
+            paths::check_components(&receipts(&root))?;
         }
         let mut protected = vec![];
         let mut controller = None;
@@ -335,7 +340,8 @@ impl Storage {
                 return fail("storageOperationPending");
             }
             self.record.active.clone()
-        } else if root.join(LOG).try_exists()?
+        } else if !whole::present(&root)?
+            && root.join(LOG).try_exists()?
             && root != self.default
             && self.original_generation(&root).is_none()
         {
@@ -383,7 +389,11 @@ impl Storage {
             // protections. It never writes a choice or queues the source.
             if let Some(choice) = self.manual_choice(&root, active)? {
                 choice.candidate(&root, None)?
-            } else if active.is_none() && self.origins.is_none() && !self.offline()? {
+            } else if self.whole.is_none()
+                && active.is_none()
+                && self.origins.is_none()
+                && !self.offline()?
+            {
                 let legacy = self.legacy.as_ref().ok_or_else(changed)?;
                 let choice = Self::choice_preview(legacy, &self.preferred)?;
                 if !choice.resolving() {
@@ -430,6 +440,11 @@ impl Storage {
         }
         if db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok" {
             return fail(INVALID);
+        }
+        if whole::present(&root)? {
+            whole::verify(db, &source, false)?;
+        } else {
+            whole::no_binding(db)?;
         }
         let mut seal = Sha256::new();
         seal.update(serde_json::to_vec(&(
@@ -553,6 +568,7 @@ impl Session {
                         "storageLocked"
                             | "storageAccessDenied"
                             | "storageForeignControl"
+                            | "storageRecordsMissing"
                             | "storageRecordsInvalid"
                             | "storageOperationPending"
                     )
@@ -690,7 +706,7 @@ impl Session {
         // both journals via the normal independent choice protocol.
         let path = &plan.library.path;
         let preview = || {
-            if active.is_none() && s.origins.is_none() && !s.offline()? {
+            if s.whole.is_none() && active.is_none() && s.origins.is_none() && !s.offline()? {
                 let legacy = s.legacy.as_ref().ok_or_else(changed)?;
                 Storage::choice_preview(legacy, &s.preferred)?.preview_selection(path, None)
             } else {

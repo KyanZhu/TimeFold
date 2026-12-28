@@ -755,3 +755,53 @@ fn conflict_untracked_default_does_not_hide_behind_legacy_journal() {
     }
     assert!(!new.join(LOG).exists() && !receipts(&new).exists());
 }
+
+#[test]
+fn whole_upgrades_a_confirmed_v1_choice_but_rejects_a_changed_origin() {
+    for changed in [false, true] {
+        let (_tmp, local, old, new) = dual();
+        let (mut current, db, _) = Storage::discover(&old, &local).unwrap();
+        let plan = current.preview_selection(&old, Some(&db)).unwrap();
+        current.queue_selection(plan, Some(&db)).unwrap();
+        drop(db);
+        assert_eq!(
+            Storage::discover(&old, &local)
+                .unwrap()
+                .0
+                .record
+                .active
+                .path,
+            old
+        );
+        if changed {
+            Storage::read(&old)
+                .unwrap()
+                .unwrap()
+                .phase(Phase::Ready)
+                .unwrap();
+            let before = contents(&local);
+            assert!(Storage::launch_library(&old, &local).is_err());
+            assert_eq!(before, contents(&local));
+        } else {
+            assert_eq!(
+                Storage::launch_library(&old, &local)
+                    .unwrap()
+                    .0
+                    .record
+                    .active
+                    .path,
+                old
+            );
+            fs::rename(new.parent().unwrap(), local.join("offline")).unwrap();
+            assert_eq!(
+                Storage::launch_library(&old, &local)
+                    .unwrap()
+                    .0
+                    .record
+                    .active
+                    .path,
+                old
+            );
+        }
+    }
+}

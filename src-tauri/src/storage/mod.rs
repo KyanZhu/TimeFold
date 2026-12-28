@@ -1,5 +1,5 @@
-//! An explicit conflict resolution starts a separate journal. Each committed
-//! record is immutable. Only the latest record names the writable library.
+//! Self-contained libraries launch through whole. Keep the v1 controller
+//! parser for verified upgrades. Its bootstrap and resume paths are test fixtures.
 use crate::{db, watcher::ignore, AppError};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -14,15 +14,16 @@ use uuid::Uuid;
 mod choice;
 use choice::{choice_dir, Origins};
 mod commands;
-pub mod trash;
 mod defaults;
 pub(crate) mod paths;
 #[cfg(windows)]
 pub(crate) mod restart;
 mod select;
 mod transfer;
-pub use select::Selection;
+pub mod trash;
+mod whole;
 pub(crate) use select::recover::Session as RecoverySession;
+pub use select::Selection;
 #[cfg(test)]
 mod select_tests;
 pub use commands::*;
@@ -265,6 +266,7 @@ struct Record {
 }
 
 pub struct Storage {
+    whole: Option<whole::Local>,
     default: PathBuf,
     preferred: PathBuf,
     // Path hint only. Consult its journal only on explicit selection.
@@ -304,11 +306,15 @@ impl Storage {
         Ok(())
     }
 
+    #[cfg(test)]
     fn check_receipts(&self) -> Result<()> {
         self.receipts_match(true)
     }
 
     fn receipts_match(&self, repair: bool) -> Result<()> {
+        if self.whole.is_some() {
+            return self.local_records();
+        }
         let dir = receipts(&self.default);
         paths::check_components(&dir)?;
         if repair {
@@ -459,6 +465,7 @@ impl Storage {
             record = Some(next);
         }
         Ok(record.map(|record| Self {
+            whole: None,
             default: default.into(),
             preferred: default.into(),
             legacy: None,
@@ -516,6 +523,7 @@ impl Storage {
         self.commit(self.record.active.clone(), phase)
     }
 
+    #[cfg(test)]
     fn bootstrap(default: PathBuf) -> Result<Self> {
         let db_path = default.join("db.sqlite");
         let cas = default.join("cas");
@@ -554,6 +562,7 @@ impl Storage {
         fs::create_dir_all(default.join(LOG))?;
         paths::sync_dir(&default)?;
         let mut storage = Self {
+            whole: None,
             preferred: default.clone(),
             legacy: None,
             default,
@@ -572,6 +581,7 @@ impl Storage {
         Ok(storage)
     }
 
+    #[cfg(test)]
     fn finish_setup(&mut self, fresh: bool) -> Result<()> {
         if self.seq != 1 || self.record.active.path != self.default {
             return fail(CHANGED);
@@ -608,7 +618,11 @@ impl Storage {
 
     fn plan(&self, conn: &Connection, chosen: Option<PathBuf>) -> Result<Plan> {
         self.record.active.check_source()?;
-        self.checked_log()?;
+        if self.whole.is_some() {
+            self.local_ready(conn)?;
+        } else {
+            self.checked_log()?;
+        }
         let id = new_id();
         let (target, default, directory_id) = if let Some(path) = chosen {
             let real = paths::directory(&path).map_err(|e| {
@@ -657,6 +671,9 @@ impl Storage {
         if self.record.phase != Phase::Ready {
             return fail(CHANGED);
         }
+        if self.whole.is_some() {
+            self.local_ready(conn)?;
+        }
         plan.check(self, conn)?;
         let writable = if plan.default {
             self.destination(&plan.id)?.1
@@ -669,11 +686,15 @@ impl Storage {
                 writable.display()
             ))
         })?;
+        if self.whole.is_some() {
+            return self.request(conn, Phase::Queued(plan));
+        }
         self.phase(Phase::Queued(plan))
     }
 
     // Only during startup, before AppState, scans, cleanup, or any IPC writer.
     // Once copying begins, a crash must not retry into a partial directory.
+    #[cfg(test)]
     fn resume(&mut self, mut conn: Connection) -> Result<(Connection, Option<Notice>)> {
         let plan = match self.record.phase.clone() {
             Phase::Preparing { .. } | Phase::Unresolved | Phase::Selecting(_) => {
@@ -716,6 +737,7 @@ impl Storage {
         Self::start_at(default, default)
     }
 
+    #[cfg(test)]
     fn start_at(default: &Path, preferred: &Path) -> Result<(Self, Connection, Option<Notice>)> {
         paths::check_components(default)?;
         let pin = receipts(default);
@@ -739,7 +761,12 @@ impl Storage {
             if storage.default.join("db.sqlite").try_exists()? {
                 Self::check_before_open(&storage.default)?;
             } else {
-                for name in ["db.sqlite-wal", "db.sqlite-shm", "db.sqlite-journal", MARKER] {
+                for name in [
+                    "db.sqlite-wal",
+                    "db.sqlite-shm",
+                    "db.sqlite-journal",
+                    MARKER,
+                ] {
                     if storage.default.join(name).try_exists()? {
                         return fail("storageRecordsInvalid");
                     }
@@ -750,6 +777,7 @@ impl Storage {
         Self::open_recorded(storage)
     }
 
+    #[cfg(test)]
     fn open_recorded(mut storage: Self) -> Result<(Self, Connection, Option<Notice>)> {
         storage.check_external_controller()?;
         // Startup selections intentionally do not open the failed source.

@@ -81,7 +81,7 @@ fn schema(conn: &Connection) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn compatible(conn: &Connection) -> Result<()> {
+pub(super) fn compatible(conn: &Connection) -> Result<()> {
     // No reliable version tag in legacy databases. Compare the full DDL,
     // including triggers, to an isolated build of this release's schema.
     let reference = Connection::open_in_memory()?;
@@ -203,6 +203,32 @@ fn closed_installation(root: &Path) -> Result<(Library, Vec<u8>)> {
 }
 
 impl Storage {
+    pub(super) fn check_binding(&self) -> Result<()> {
+        // Check a private WAL view before any SQLite write, including the
+        // checkpoint normally performed when closing the last connection.
+        #[cfg(windows)]
+        snapshot::retry_scratch();
+        let lib = &self.record.active;
+        let before = identity(&lib.path)?;
+        snapshot::reader(self, &lib.path, true)
+            .and_then(|view| {
+                view.use_view(|view| {
+                    let db = &view.conn;
+                    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+                    compatible(db)?;
+                    if !view.fingerprints.is_empty() {
+                        transfer::database_hash(db)?;
+                    }
+                    whole::verify(db, lib, true)
+                })
+            })
+            .map_err(|e| AppError::Other(conflict_error(e)))?;
+        if identity(&lib.path)? != before {
+            return fail("storageSelectionChanged");
+        }
+        Ok(())
+    }
+
     pub(super) fn check_external_controller(&self) -> Result<()> {
         if let Some(expected) = &self.controller {
             let path = &self.record.active.path;
@@ -232,6 +258,9 @@ impl Storage {
     }
 
     fn offline(&self) -> Result<bool> {
+        if self.whole.is_some() && self.record.active.id.is_empty() {
+            return Ok(true);
+        }
         Ok(!paths::watch_drive_available(&self.record.active.path)?
             || !self.record.active.path.join("db.sqlite").try_exists()?)
     }
@@ -246,6 +275,7 @@ impl Storage {
         source: Option<&Connection>,
     ) -> Result<(Library, Option<String>)> {
         let mut controller = None;
+        let whole_target = whole::present(root)?;
         let known = self.libraries().find(|lib| lib.path == root);
         let generation = self.original_generation(root);
         let resolving = self.resolving();
@@ -262,7 +292,9 @@ impl Storage {
             || ((resolving || known.is_none())
                 && (ignore::is_protected(root)
                     || !ignore::protected_prefixes_in(root).is_empty()
-                    || (generation.is_none() && paths::overlaps(root, &self.preferred))))
+                    || (generation.is_none()
+                        && (self.whole.is_none() || root != self.preferred)
+                        && paths::overlaps(root, &self.preferred))))
         {
             return fail(CONFLICT);
         }
@@ -270,8 +302,10 @@ impl Storage {
         if root.join(COPYING).try_exists()? {
             return fail("Unfinished migration / 迁移尚未完成");
         }
-        paths::check_components(&root.join(LOG))?;
-        paths::check_components(&receipts(root))?;
+        if !whole_target {
+            paths::check_components(&root.join(LOG))?;
+            paths::check_components(&receipts(root))?;
+        }
         if let Some(seq) = generation.filter(|n| *n > 0) {
             let saved = Self::read(root)?.ok_or_else(|| AppError::Other(CHANGED.into()))?;
             saved.receipts_match(false)?;
@@ -281,7 +315,8 @@ impl Storage {
             {
                 return fail(CONFLICT);
             }
-        } else if root != self.default
+        } else if !whole_target
+            && root != self.default
             && (root.join(LOG).try_exists()? || receipts(root).try_exists()?)
         {
             // Only a complete, closed default installation still pointing at
@@ -408,7 +443,9 @@ impl Storage {
             wal: None,
             controller: None,
             blocked_source: None,
-            source: if self.resolving() { target.clone() } else { self.record.active.clone() },
+            source: if self.resolving() { target.clone() } else if self.record.active.id.is_empty() {
+                Library{path:self.whole.as_ref().and_then(|l|l.remembered.clone()).unwrap_or_else(||self.preferred.clone()),..self.record.active.clone()}
+            } else { self.record.active.clone() },
             conflict: self.origins.as_ref().filter(|_| self.resolving()).cloned(),
             recovery,
             identity: identity(root)?,
@@ -446,6 +483,19 @@ impl Storage {
         let view = snapshot::open(self, &root)?;
         let conn = &view.conn;
         conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+        compatible(conn)?;
+        if whole::present(&root)? {
+            whole::verify(conn, &target, false)?;
+        } else {
+            whole::no_binding(conn)?;
+            if self.whole.is_some() && controller.is_none() {
+                return fail("storageRecordsMissing");
+            }
+        }
+        if self.whole.is_some() && controller.is_some() && view.fingerprints.is_empty() {
+            capacity(transfer::estimate(&root, conn)?, paths::free(&root)?)
+                .map_err(|_| AppError::Other(SPACE.into()))?;
+        }
         let mut plan = self.inspect(conn, target, source.is_none())?;
         plan.controller = controller;
         plan.blocked_source = blocked_source;
@@ -580,6 +630,17 @@ impl Storage {
         if self.resolving() {
             return self.queue_choice(plan);
         }
+        if self.whole.is_some() {
+            if let Some(db) = source {
+                return self.request(db, Phase::Selecting(plan));
+            }
+            let conn = self.activate(&plan, None)?;
+            if plan.wal.is_some() {
+                whole::finish(plan.activation())?;
+            }
+            self.publish_local(plan.activation(), &conn)?;
+            return Ok(());
+        }
         self.phase(Phase::Selecting(plan))
     }
 
@@ -599,11 +660,12 @@ impl Storage {
         expected.controller = None;
         expected.blocked_source = None;
         let _source_guards;
+        let _root;
         let mut conn = if let Some(wal) = expected.wal.take() {
             // Only here, after confirmation and startup revalidation, may
             // the new sibling be created. Never open the original for write.
             fs::create_dir(root)?;
-            paths::check_components(root)?;
+            _root = paths::pin(root)?;
             let copied = transfer::copy_verified(&plan.target.path, root, &view.conn);
             let ((db, _), guards) = view.release(copied)?;
             _source_guards = guards;
@@ -617,7 +679,8 @@ impl Storage {
             }
             db
         } else {
-            drop(view);
+            _root = paths::pin(root)?;
+            view.finish(Ok(()))?;
             existing(root)?
         };
         conn.busy_timeout(std::time::Duration::ZERO)?;
@@ -626,6 +689,18 @@ impl Storage {
             return fail(ACCESS);
         }
         // Keep this same exclusive connection through publication and IPC.
+        if self.whole.is_some() && plan.wal.is_none() && !whole::present(root)? {
+            conn.execute_batch("BEGIN EXCLUSIVE; COMMIT;")?;
+            if self.inspect(&conn, expected.target.clone(), source.is_none())? != expected {
+                return fail(REPLACED);
+            }
+            let (_, now) = closed_installation(root)?;
+            if Some(hex::encode(now)) != plan.controller {
+                return fail(REPLACED);
+            }
+            whole::create(&conn, &expected.target, "upgrade", None)?;
+            expected.digest = hex::encode(transfer::database_hash(&conn)?);
+        }
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?;
         if self.inspect(&tx, expected.target.clone(), source.is_none())? != expected {
             return fail(REPLACED);
@@ -644,6 +719,10 @@ impl Storage {
                 return fail(CHANGED);
             }
         }
+        if self.whole.is_some() && plan.wal.is_none() {
+            whole::verify(&tx, plan.activation(), false)?;
+            whole::bind(&tx, plan.activation())?;
+        }
         probe(&root.join("cas"))?;
         // Activation reuses this verified connection without running startup
         // migrations. Preserve stopped history on the very first open too.
@@ -653,9 +732,14 @@ impl Storage {
         )?;
         tx.execute("UPDATE folders SET paused=active WHERE paused<>active", [])?;
         tx.commit()?;
+        if self.whole.is_some() && plan.wal.is_some() {
+            let prior = whole::present(&plan.target.path)?.then_some(&plan.target);
+            whole::create(&conn, plan.activation(), "wal-copy", prior)?;
+        }
         Ok(conn)
     }
 
+    #[cfg(test)]
     pub(super) fn publish_selection(&mut self, plan: &Selection) -> Result<()> {
         self.commit(plan.activation().clone(), Phase::Ready)?;
         if plan.wal.is_some() {
@@ -664,6 +748,7 @@ impl Storage {
         self.check_receipts()
     }
 
+    #[cfg(test)]
     pub(super) fn resume_selection(
         mut self,
         plan: Selection,

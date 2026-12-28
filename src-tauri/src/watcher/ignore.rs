@@ -4,6 +4,16 @@ use std::sync::RwLock;
 
 static PROTECTED: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
+// Retained roots may be offline or have become links. Protect their names
+// without resolving or accessing them.
+pub(crate) fn protect_literal(path: &Path) {
+    if let Ok(mut list) = PROTECTED.write() {
+        if !list.iter().any(|p| p == path) {
+            list.push(path.to_owned());
+        }
+    }
+}
+
 pub fn protect_path(path: &Path) {
     let mut candidates = vec![path.to_path_buf()];
     if let Ok(canonical) = path.canonicalize() {

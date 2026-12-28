@@ -31,10 +31,18 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::setup(false)
+    }
+    fn setup(whole: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let local = paths::directory(tmp.path()).unwrap();
         let old = local.join("previous");
-        let (s, db, _) = Storage::discover(&old, &local).unwrap();
+        let (s, db, _) = if whole {
+            Storage::launch_library(&old, &local)
+        } else {
+            Storage::discover(&old, &local)
+        }
+        .unwrap();
         let source = s.record.active.path.clone();
         let cas = CasStore::managed(s.record.active.clone());
         for i in 1..=3 {
@@ -76,7 +84,12 @@ impl Fixture {
         .unwrap();
         repo::stop_watching(&db, 2).unwrap();
         drop(db);
-        let storage = Storage::diagnosis_context(&old, &local).unwrap();
+        let storage = if whole {
+            Storage::library_context(&old, &local)
+        } else {
+            Storage::diagnosis_context(&old, &local)
+        }
+        .unwrap();
         Self {
             _tmp: tmp,
             local,
@@ -106,8 +119,16 @@ impl Fixture {
 
 #[test]
 fn three_projects_cancel_all_complete_and_manual_then_reopen_twice_and_export() {
+    check_recovery(false);
+}
+#[test]
+fn whole_recovery_four_choices() {
+    check_recovery(true);
+}
+
+fn check_recovery(whole: bool) {
     for ids in [vec![], vec![1, 2], vec![3], vec![1, 2, 3]] {
-        let fx = Fixture::new();
+        let mut fx = Fixture::setup(whole);
         let before = tree(&fx.local);
         let mut session = Session::default();
         let report = fx.audit(&mut session);
@@ -151,13 +172,22 @@ fn three_projects_cancel_all_complete_and_manual_then_reopen_twice_and_export() 
         );
         let original = tree(&fx.source);
         assert!(session.execute(&fx.storage, None, &plan.token).is_err());
-        session
-            .queue_choice(&fx.old, &fx.storage.preferred, approved)
-            .unwrap();
+        if whole {
+            fx.storage.queue_selection(approved, None).unwrap();
+        } else {
+            session
+                .queue_choice(&fx.old, &fx.storage.preferred, approved)
+                .unwrap();
+        }
         for boot in 1..=2 {
-            let (s, db, notice) = Storage::discover(&fx.old, &fx.local).unwrap();
+            let (s, db, notice) = if whole {
+                Storage::launch_library(&fx.old, &fx.local)
+            } else {
+                Storage::discover(&fx.old, &fx.local)
+            }
+            .unwrap();
             assert_eq!(s.record.active, plan.library);
-            assert_eq!(notice.is_some(), boot == 1);
+            assert_eq!(notice.is_some(), !whole && boot == 1);
             let folders = repo::list_folders(&db).unwrap();
             assert_eq!(folders.iter().map(|f| f.id).collect::<Vec<_>>(), ids);
             assert!(folders
@@ -1479,5 +1509,415 @@ fn scratch_lifecycle() {
             before = Some((source, tree(&target)));
         }
         assert_eq!(fs::read(dir.join("fixture")).unwrap(), b"local WAL test");
+    }
+}
+
+#[cfg(test)]
+mod whole_library {
+    use super::*;
+    use crate::storage::{commands, trash};
+    use tauri::Manager;
+
+    fn start(local: &Path) -> (Storage, Connection) {
+        let (s, c, n) = Storage::launch_library(&local.join("previous"), local).unwrap();
+        if let Some(n) = n {
+            assert!(n.error.is_none(), "{:?}", n.error);
+        }
+        (s, c)
+    }
+
+    fn switch(local: &Path, chosen: &Path) -> (Storage, Connection) {
+        let (mut s, c) = start(local);
+        let before = tree(chosen);
+        for _ in 0..2 {
+            let Preview::Switch(p) = Session::default().choose(&s, Some(&c), chosen).unwrap()
+            else {
+                panic!("expected switch")
+            };
+            assert_eq!(before, tree(chosen));
+            if s.record.phase == Phase::Ready {
+                assert!(s.preview_selection(&p.target.path, Some(&c)).is_ok());
+            }
+        }
+        let Preview::Switch(p) = Session::default().choose(&s, Some(&c), chosen).unwrap() else {
+            panic!("expected switch")
+        };
+        s.queue_selection(*p, Some(&c)).unwrap();
+        drop(c);
+        let (s, c) = start(local);
+        assert!(repo::list_folders(&c)
+            .unwrap()
+            .iter()
+            .all(|f| f.active == f.paused));
+        (s, c)
+    }
+
+    fn duplicate(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let target = dst.join(entry.file_name());
+            if entry.path().is_dir() {
+                duplicate(&entry.path(), &target)
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn switch_remove_default_migrate_relocate_export_and_trash() {
+        let fx = Fixture::setup(true);
+        let other = tempfile::tempdir().unwrap();
+        let local = paths::directory(other.path()).unwrap();
+        let (s, c) = switch(&local, fx.source.parent().unwrap());
+        assert_eq!(s.record.active.path, fx.source);
+        drop(c);
+        fs::rename(local.join("TimeFold"), local.join("offline")).unwrap();
+        let offline = tree(&local.join("offline"));
+        for _ in 0..2 {
+            assert_eq!(start(&local).0.record.active.path, fx.source)
+        }
+        let (mut s, c) = start(&local);
+        let moved = local.join("moved");
+        fs::create_dir(&moved).unwrap();
+        let plan = s.plan(&c, Some(moved.clone())).unwrap();
+        s.queue(&c, plan).unwrap();
+        drop(c);
+        assert_eq!(start(&local).0.record.active.path, moved);
+        fs::rename(&fx.source, fx.local.join("offline")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(start(&local).0.record.active.path, moved);
+        }
+        assert_eq!(offline, tree(&local.join("offline")));
+        let copy = fx.local.join("another-machine");
+        duplicate(&moved, &copy);
+        let remote = tempfile::tempdir().unwrap();
+        let b = paths::directory(remote.path()).unwrap();
+        drop(switch(&b, &copy));
+        fs::rename(b.join("TimeFold"), b.join("offline")).unwrap();
+        let (s, c) = start(&b);
+        assert_eq!(s.record.active.path, copy);
+        let cas = CasStore::managed(s.record.active.clone());
+        let out = b.join("export");
+        fs::create_dir(&out).unwrap();
+        let req = folder::Request {
+            folder_id: 1,
+            point_id: 1,
+            destination: Some(out.to_str().unwrap().into()),
+        };
+        let preview = folder::preview(&c, &cas, &req).unwrap();
+        folder::restore(&c, &cas, &req, &preview.token, false).unwrap();
+        assert_eq!(tree(&out), tree(&fx.local.join("project1")));
+        let id = repo::insert_folder(
+            &c,
+            b.join("empty").to_str().unwrap(),
+            "zero",
+            &Default::default(),
+        )
+        .unwrap()
+        .id;
+        repo::stop_watching(&c, id).unwrap();
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        commands::start_monitoring(app.handle(), s, c, None).unwrap();
+        for id in [id, 2] {
+            let plan =
+                tauri::async_runtime::block_on(trash::preview_trash(id, app.state(), app.state()))
+                    .unwrap();
+            assert!(!tauri::async_runtime::block_on(trash::delete_trash(
+                plan,
+                app.state(),
+                app.state()
+            ))
+            .unwrap());
+        }
+        let state = app.state::<crate::AppState>();
+        let db = state.db.lock().unwrap();
+        transfer::verify_existing(&db, &copy).unwrap();
+        assert_eq!(repo::list_folders(&db).unwrap().len(), 2);
+        assert!(!b.join("TimeFold").exists());
+    }
+
+    #[test]
+    fn return_to_default_preserves_both_and_fails_closed_on_missing_location() {
+        for absent in [false, true] {
+            let fx = Fixture::setup(true);
+            let dir = tempfile::tempdir().unwrap();
+            let local = paths::directory(dir.path()).unwrap();
+            let (mut s, c) = switch(&local, &fx.source);
+            let original = local.join("TimeFold");
+            if absent {
+                fs::rename(&original, local.join("offline")).unwrap();
+            }
+            let plan = s.plan(&c, None).unwrap();
+            let target = plan.target.clone();
+            assert_eq!(target == original.join("data"), absent);
+            s.queue(&c, plan).unwrap();
+            drop(c);
+            let (s, c) = start(&local);
+            assert!(s.at_default());
+            assert_eq!(s.record.active.path, target);
+            drop(c);
+            fs::rename(&target, local.join("disconnected")).unwrap();
+            assert!(
+                matches!(Storage::launch_library(&fx.old,&local),Err(AppError::Other(e)) if e=="storageLocationLost")
+            );
+            assert!(!target.exists());
+            let mut lost = Storage::library_context(&fx.old, &local).unwrap();
+            let p = lost.preview_selection(&fx.source, None).unwrap();
+            lost.queue_selection(p, None).unwrap();
+            assert_eq!(start(&local).0.record.active.path, fx.source);
+        }
+    }
+
+    #[test]
+    fn legacy_upgrades_active_only_and_keeps_originals() {
+        for custom in [false, true] {
+            let fx = Fixture::new();
+            if custom {
+                let (mut s, c, _) = Storage::discover(&fx.old, &fx.local).unwrap();
+                let dst = fx.local.join("custom");
+                fs::create_dir(&dst).unwrap();
+                let plan = s.plan(&c, Some(dst)).unwrap();
+                s.queue(&c, plan).unwrap();
+                drop(c);
+                drop(Storage::discover(&fx.old, &fx.local).unwrap());
+            }
+            let records = tree(&fx.source.join(LOG));
+            let (s, c) = start(&fx.local);
+            let root = s.record.active.path.clone();
+            assert_eq!(custom, root != fx.source);
+            assert!(root.join(".storage-v2/before-upgrade/db.sqlite").is_file());
+            assert_eq!(records, tree(&fx.source.join(LOG)));
+            assert_eq!(repo::list_folders(&c).unwrap().len(), 3);
+            drop(c);
+            if custom {
+                fs::rename(&fx.source, fx.local.join("offline")).unwrap();
+            }
+            assert_eq!(start(&fx.local).0.record.active.path, root);
+        }
+    }
+
+    #[test]
+    fn legacy_recovery_builds_a_standalone_library_and_keeps_old_controls() {
+        let mut fx = Fixture::new();
+        fx.storage = Storage::library_context(&fx.old, &fx.local).unwrap();
+        let before = tree(&fx.source);
+        let mut session = Session::default();
+        let dest = fx.prepare(&mut session, &[1, 2]);
+        let selection = session
+            .execute(&fx.storage, None, &dest.token)
+            .unwrap()
+            .selection
+            .unwrap();
+        fx.storage.queue_selection(selection, None).unwrap();
+        assert_eq!(before, tree(&fx.source));
+        fs::rename(fx.local.join("TimeFold"), fx.local.join("offline")).unwrap();
+        let (s, c) = start(&fx.local);
+        assert_eq!(s.record.active.path, dest.library.path);
+        assert_eq!(repo::list_folders(&c).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn lost_preference_does_not_activate_a_retained_default() {
+        let a = Fixture::setup(true);
+        let b = Fixture::setup(true);
+        drop(switch(&a.local, &b.source));
+        let p = a.local.join("TimeFold-last-library.json");
+        fs::rename(&p, a.local.join("lost")).unwrap();
+        let before = tree(&a.source);
+        let Err(e) = Storage::launch_library(&a.old, &a.local) else {
+            panic!("fallback")
+        };
+        assert_eq!(e.to_string(), "storageLocationLost");
+        let mut s = Storage::library_context(&a.old, &a.local).unwrap();
+        let plan = s.preview_selection(&b.source, None).unwrap();
+        s.queue_selection(plan, None).unwrap();
+        assert_eq!(start(&a.local).0.record.active.path, b.source);
+        assert_eq!(before, tree(&a.source));
+        assert_eq!(
+            serde_json::from_slice::<PathBuf>(&fs::read(p).unwrap()).unwrap(),
+            b.source
+        );
+    }
+
+    #[test]
+    fn stolen_target_and_substituted_receipt_do_not_switch() {
+        let fx = Fixture::setup(true);
+        let (mut s, c) = start(&fx.local);
+        let target = fx.local.join("target");
+        fs::create_dir(&target).unwrap();
+        let p = s.plan(&c, Some(target.clone())).unwrap();
+        s.queue(&c, p).unwrap();
+        drop(c);
+        fs::write(target.join("sentinel"), b"preserve").unwrap();
+        let before = tree(&target);
+        let (s, c, n) = Storage::launch_library(&fx.old, &fx.local).unwrap();
+        assert!(n.unwrap().error.is_some());
+        assert_eq!(s.record.active.path, fx.source);
+        assert_eq!(before, tree(&target));
+        transfer::verify_existing(&c, &fx.source).unwrap();
+        drop(c);
+        fs::write(fx.source.join(".storage-v2/activation.json"), b"{}").unwrap();
+        assert!(Storage::launch_library(&fx.old, &fx.local).is_err());
+    }
+    #[test]
+    fn legacy_selected_library_upgrades_without_borrowing_controller() {
+        let a = Fixture::new();
+        let b = Fixture::new();
+        let (mut current, c, _) = Storage::discover(&a.old, &a.local).unwrap();
+        let p = current.preview_selection(&b.source, Some(&c)).unwrap();
+        current.queue_selection(p, Some(&c)).unwrap();
+        drop(c);
+        let (s, c, _) = Storage::discover(&a.old, &a.local).unwrap();
+        assert_eq!(s.record.active.path, b.source);
+        drop(c);
+        let other = tree(&a.source);
+        let (s, c) = start(&a.local);
+        assert_eq!(s.record.active.path, b.source);
+        assert_eq!(other, tree(&a.source));
+        assert!(b
+            .source
+            .join(".storage-v2/before-upgrade/db.sqlite")
+            .is_file());
+        assert!(!a.source.join(".storage-v2").exists());
+        drop(c);
+        fs::rename(a.source.parent().unwrap(), a.local.join("offline")).unwrap();
+        fs::rename(receipts(&b.source), b.local.join("old-receipts")).unwrap();
+        for _ in 0..2 {
+            let (s, c) = start(&a.local);
+            assert_eq!(s.record.active.path, b.source);
+            assert_eq!(repo::list_folders(&c).unwrap().len(), 3);
+        }
+    }
+
+    #[test]
+    fn incomplete_or_conflicting_legacy_never_authorizes_upgrade() {
+        for mode in ["missing", "conflict", "pending"] {
+            let fx = Fixture::new();
+            let pins = receipts(&fx.source);
+            let expected = match mode {
+                "missing" => {
+                    fs::rename(&pins, fx.local.join("away")).unwrap();
+                    "storageRecordsMissing"
+                }
+                "conflict" => {
+                    fs::write(pins.join("000000000000.json"), b"{}").unwrap();
+                    "storageRecordsInvalid"
+                }
+                _ => {
+                    let (mut s, c, _) = Storage::discover(&fx.old, &fx.local).unwrap();
+                    let out = fx.local.join("destination");
+                    fs::create_dir(&out).unwrap();
+                    s.queue(&c, s.plan(&c, Some(out)).unwrap()).unwrap();
+                    "storageOperationPending"
+                }
+            };
+            let before = tree(&fx.local);
+            let Err(err) = Storage::launch_library(&fx.old, &fx.local) else {
+                panic!("activated")
+            };
+            assert_eq!(err.to_string(), expected);
+            assert_eq!(before, tree(&fx.local));
+        }
+    }
+
+    #[test]
+    fn copied_default_requires_consent_and_external_v1_is_backed_up() {
+        let local = tempfile::tempdir().unwrap();
+        let root = paths::directory(local.path()).unwrap();
+        let fx = Fixture::setup(true);
+        let copy = root.join("TimeFold/data");
+        duplicate(&fx.source, &copy);
+        let before = tree(&copy);
+        let Err(e) = Storage::launch_library(&fx.old, &root) else {
+            panic!("implicit activation")
+        };
+        assert_eq!(e.to_string(), "storageLocationLost");
+        assert_eq!(before, tree(&copy));
+        let mut s = Storage::library_context(&fx.old, &root).unwrap();
+        let p = s.preview_selection(&copy, None).unwrap();
+        s.queue_selection(p, None).unwrap();
+        let (s, c) = start(&root);
+        assert!(s.at_default());
+        assert!(repo::list_folders(&c)
+            .unwrap()
+            .iter()
+            .all(|f| f.active == f.paused));
+        drop(c);
+        let old = Fixture::new();
+        let records = tree(&old.source.join(LOG));
+        drop(switch(&root, &old.source));
+        assert!(old
+            .source
+            .join(".storage-v2/before-upgrade/db.sqlite")
+            .is_file());
+        assert_eq!(records, tree(&old.source.join(LOG)));
+        assert_eq!(start(&root).0.record.active.path, old.source);
+    }
+
+    #[cfg(windows)]
+    fn abrupt(fx: &Fixture, mode: &str) {
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::return_tests::journal_tests::writer_process"
+            ])
+            .env("TIMEFOLD_SYNTHETIC_JOURNAL_MODE", mode)
+            .env("TIMEFOLD_SYNTHETIC_JOURNAL_PATH", &fx.source)
+            .status()
+            .unwrap()
+            .success());
+        assert!(fx.source.join("db.sqlite-wal").exists());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn whole_wal_refusal_then_switch_without_touching_source() {
+        let fx = Fixture::setup(true);
+        let other = Fixture::setup(true);
+        abrupt(&fx, "wal-only");
+        let before = tree(&fx.source);
+        for _ in 0..2 {
+            let Err(e) = Storage::launch_library(&fx.old, &fx.local) else {
+                panic!("unproven WAL opened")
+            };
+            assert!(e.to_string().starts_with("storageWalIndexAbsent"), "{e}");
+            let s = Storage::library_context(&fx.old, &fx.local).unwrap();
+            assert!(matches!(
+                Session::default().choose(&s, None, &other.source).unwrap(),
+                Preview::Switch(_)
+            ));
+            assert_eq!(before, tree(&fx.source));
+        }
+        let mut s = Storage::library_context(&fx.old, &fx.local).unwrap();
+        let p = s.preview_selection(&other.source, None).unwrap();
+        s.queue_selection(p, None).unwrap();
+        for _ in 0..2 {
+            assert_eq!(start(&fx.local).0.record.active.path, other.source);
+        }
+        assert_eq!(before, tree(&fx.source));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn whole_wal_copy_preserves_history_and_proven_startup() {
+        let a = Fixture::setup(true);
+        let b = Fixture::setup(true);
+        abrupt(&a, "abrupt");
+        assert_eq!(
+            repo::get_setting(&start(&a.local).1, "test")
+                .unwrap()
+                .unwrap(),
+            "committed"
+        );
+        abrupt(&b, "abrupt");
+        let before = tree(&b.source);
+        let (s, c) = switch(&a.local, &b.source);
+        assert_ne!(s.record.active.path, b.source);
+        assert_eq!(repo::get_setting(&c, "test").unwrap().unwrap(), "committed");
+        assert_eq!(tree(&b.source), before);
+        drop(c);
+        assert_eq!(start(&a.local).0.record.active.path, s.record.active.path);
     }
 }

@@ -104,9 +104,8 @@ pub(super) fn check_watches(conn: &Connection, target: &Path, usage: LibraryUse)
     // archive cannot watch that tree, but it must not prevent reopening the
     // library. Keep the stricter rule for new moves and include paused watches.
     let include_archives = matches!(usage, LibraryUse::NewDestination);
-    let mut stmt = conn.prepare(
-        "SELECT path FROM folders WHERE deleted_at IS NULL AND (active != 0 OR ?1)",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT path FROM folders WHERE deleted_at IS NULL AND (active != 0 OR ?1)")?;
     for row in stmt.query_map([include_archives], |r| r.get::<_, String>(0))? {
         check_watch_path(Path::new(&row?), target)?;
     }
@@ -120,7 +119,10 @@ pub(super) fn check_watch_path(path: &Path, target: &Path) -> Result<()> {
         ))
     })?;
     if overlaps(path, target)
-        || (available && path.canonicalize().is_ok_and(|p| overlaps(&ignore::strip_verbatim(p), target)))
+        || (available
+            && path
+                .canonicalize()
+                .is_ok_and(|p| overlaps(&ignore::strip_verbatim(p), target)))
     {
         return fail(format!(
             "Overlaps a watched folder / 与监控目录重叠 {}",
@@ -143,7 +145,8 @@ pub(crate) fn watch_drive_available(path: &Path) -> Result<bool> {
         let Prefix::Disk(letter) = prefix.kind() else {
             return fail(CHANGED);
         };
-        if !path.is_absolute() || !letter.is_ascii_alphabetic()
+        if !path.is_absolute()
+            || !letter.is_ascii_alphabetic()
             || path.components().any(|c| matches!(c, Component::ParentDir))
         {
             return fail(CHANGED);
@@ -282,4 +285,26 @@ pub(super) fn publish(temp: &Path, dest: &Path) -> Result<()> {
         sync_dir(dest.parent().unwrap())?;
     }
     Ok(())
+}
+
+// Bind directory names to their original objects across creation on Windows.
+// Never recursively remove a failed destination. Its sentinel is permanent.
+pub(super) fn pin(dir: &Path) -> Result<fs::File> {
+    check_components(dir)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        options
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let file = options.open(dir)?;
+    let m = file.metadata()?;
+    if link(&m) || !m.is_dir() {
+        return fail("storageSelectionChanged");
+    }
+    Ok(file)
 }

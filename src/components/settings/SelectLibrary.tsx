@@ -40,11 +40,11 @@ export function SelectLibrary({ disabled, conflict, initialError, onBusy }: Prop
     onBusy?.(value);
   }
   async function preview() {
+    setError('');
     working(true);
     try {
       const path = await pickFolder();
       if (path) {
-        setError('');
         const result = await previewLibrary(path);
         if ('token' in result) setReport(result);
         else setPlan(result);
