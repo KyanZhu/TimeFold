@@ -38,10 +38,12 @@ pub fn preview_diff(
 
     let snapshot_data = state.cas.get_verified(&snapshot.content_hash)?;
 
-    let compare_data: Vec<u8> = if against_current {
-        let folder = repo::get_folder(&conn, file.folder_id)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "Folder not found".to_string())?;
+    // History opens automatically. A paused or archived path can belong to
+    // someone else on this machine, so compare only saved versions there.
+    let folder = repo::get_folder(&conn, file.folder_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Folder not found".to_string())?;
+    let compare_data: Vec<u8> = if against_current && folder.active && !folder.paused {
         let abs = PathBuf::from(&folder.path).join(&file.rel_path);
 
         // A saved path can now be part of a library. Never read its live

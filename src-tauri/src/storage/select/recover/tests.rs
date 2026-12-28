@@ -608,3 +608,305 @@ fn single_frame_recycled_tail_isolated_even_with_matching_frame_counts() {
     assert_eq!(before, tree(&fx.source));
     evidence_only(fx);
 }
+
+#[test]
+fn moved_installation_requires_independent_recovery_from_parent_or_data() {
+    let fx = Fixture::new();
+    let moved = fx.local.join("TimeFold-tmp");
+    fs::rename(fx.local.join("TimeFold"), &moved).unwrap();
+    let root = moved.join("data");
+    let (storage, db, _) = Storage::discover(&fx.old, &fx.local).unwrap();
+    let before = tree(&fx.local);
+    let mut session = Session::default();
+    assert!(Storage::read(&root).is_err());
+    for (path, key) in [
+        (&moved, "storageChooseRoot"),
+        (&root, "storageForeignControl"),
+    ] {
+        let error = storage.preview_selection(path, Some(&db)).unwrap_err();
+        assert_eq!(selection_error(error).to_string(), key);
+    }
+    for chosen in [&moved, &root] {
+        let report = session
+            .diagnose(&storage, Some(&db), Some(chosen.clone()))
+            .unwrap();
+        assert_eq!(report.source, root);
+        assert!(report.isolation.is_none());
+        assert_eq!(report.folders.iter().filter(|f| f.complete).count(), 2);
+        let plan = session
+            .prepare(
+                &storage,
+                Some(&db),
+                report.token.clone(),
+                fx.local.clone(),
+                BTreeSet::from([1, 2]),
+            )
+            .unwrap();
+        session.cancel(&report.token);
+        assert!(session.execute(&storage, Some(&db), &plan.token).is_err());
+        assert_eq!(tree(&fx.local), before);
+    }
+    let report = session
+        .diagnose(&storage, Some(&db), Some(moved.clone()))
+        .unwrap();
+    let plan = session
+        .prepare(
+            &storage,
+            Some(&db),
+            report.token,
+            fx.local.clone(),
+            BTreeSet::from([1, 2]),
+        )
+        .unwrap();
+    let pin = receipts(&root).join("000000000000.json");
+    let bytes = fs::read(&pin).unwrap();
+    let mut modified = bytes.clone();
+    modified.push(b' ');
+    fs::write(&pin, modified).unwrap();
+    assert!(session.execute(&storage, Some(&db), &plan.token).is_err());
+    assert!(!plan.library.path.exists());
+    fs::write(&pin, b"{}").unwrap();
+    assert!(session
+        .diagnose(&storage, Some(&db), Some(root.clone()))
+        .is_err());
+    fs::write(&pin, bytes).unwrap();
+    #[cfg(windows)]
+    {
+        let held = fs::File::open(root.join("db.sqlite")).unwrap();
+        let err = session
+            .diagnose(&storage, Some(&db), Some(moved.clone()))
+            .err()
+            .unwrap();
+        assert_eq!(selection_error(err).to_string(), "storageLocked");
+        drop(held);
+        let shm = root.join("db.sqlite-shm");
+        write_new(&shm, &[0; 32768]).unwrap();
+        let report = session
+            .diagnose(&storage, Some(&db), Some(moved.clone()))
+            .unwrap();
+        assert_eq!(report.isolation.as_deref(), Some("storageWalMissing"));
+        assert!(report.folders.iter().all(|f| !f.complete));
+        let output = tempfile::tempdir().unwrap();
+        let plan = session
+            .prepare(
+                &storage,
+                Some(&db),
+                report.token,
+                paths::directory(output.path()).unwrap(),
+                BTreeSet::from([1]),
+            )
+            .unwrap();
+        let result = session.execute(&storage, Some(&db), &plan.token).unwrap();
+        assert!(result.selection.is_none() && !plan.library.path.join(MARKER).exists());
+        assert_eq!(fs::read(&shm).unwrap(), vec![0; 32768]);
+        fs::remove_file(shm).unwrap();
+    }
+    assert_eq!(tree(&fx.local), before);
+    let report = session
+        .diagnose(&storage, Some(&db), Some(moved.clone()))
+        .unwrap();
+    let plan = session
+        .prepare(
+            &storage,
+            Some(&db),
+            report.token,
+            fx.local.clone(),
+            BTreeSet::from([1, 2]),
+        )
+        .unwrap();
+    let chosen = session
+        .execute(&storage, Some(&db), &plan.token)
+        .unwrap()
+        .selection
+        .unwrap();
+    assert_eq!((chosen.versions, chosen.points, chosen.watching), (4, 2, 0));
+    assert_ne!(chosen.target.path, root);
+    let after = tree(&fx.local);
+    for (p, value) in before {
+        assert_eq!(after[&p], value);
+    }
+}
+
+#[test]
+fn diagnostic_parent_does_not_skip_incomplete_root_or_accept_database_alone() {
+    let fx = Fixture::new();
+    let parent = fx.source.parent().unwrap().to_owned();
+    let fake = parent.join("db.sqlite");
+    fs::write(&fake, b"partial").unwrap();
+    assert_eq!(diagnostic_root(&parent).unwrap(), parent);
+    let current = fx.local.join("current");
+    fs::create_dir(&current).unwrap();
+    let (s, c, _) = Storage::discover(&fx.old, &current).unwrap();
+    let mut session = Session::default();
+    assert!(session.diagnose(&s, Some(&c), Some(parent)).is_err());
+    let lone = fx.local.join("single");
+    fs::create_dir(&lone).unwrap();
+    fs::copy(fx.source.join("db.sqlite"), lone.join("db.sqlite")).unwrap();
+    assert!(s.preview_selection(&lone, Some(&c)).is_err());
+    assert!(session.diagnose(&s, Some(&c), Some(lone)).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn offline_copy_can_switch_without_the_old_drive_or_live_files() {
+    use crate::{
+        commands::{folders::toggle_folder_pause, rewind::preview_diff},
+        AppState,
+    };
+    use tauri::Manager;
+    use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    let mask = unsafe { GetLogicalDrives() };
+    assert_ne!(mask, 0);
+    let Some(letter) = (b'D'..=b'Z').rev().find(|c| mask & (1 << (c - b'A')) == 0) else {
+        return;
+    };
+    let missing = format!(r"{}:\offline\project1", letter as char);
+    assert!(!paths::watch_drive_available(Path::new(&missing)).unwrap());
+    assert!(paths::watch_drive_available(Path::new(r"\\offline.invalid\share\project")).is_err());
+    let fx = Fixture::new();
+    let db = existing(&fx.source).unwrap();
+    db.execute("UPDATE folders SET path=? WHERE id=1", [&missing])
+        .unwrap();
+    db.execute_batch("UPDATE app_settings SET value=json_set(value, '$.status', 'complete', '$.total', 2) WHERE key='file_scan.v1.3'").unwrap();
+    drop(db);
+    let offline = fx.local.join("offline");
+    fs::rename(fx.local.join("TimeFold"), &offline).unwrap();
+    let original = tree(&offline);
+    let expected = (1..=3)
+        .map(|id| {
+            let path = fx.local.join(format!("project{id}"));
+            let saved = tree(&path);
+            fs::rename(&path, fx.local.join(format!("saved{id}"))).unwrap();
+            saved
+        })
+        .collect::<Vec<_>>();
+    // Project 2 is absent. Project 3 has an unrelated local namesake.
+    let other = fx.local.join("project3");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("文.txt"), "unrelated local bytes").unwrap();
+    let unrelated = tree(&other);
+    for pick_parent in [true, false] {
+        let pc = fx.local.join(format!("machine-b-{pick_parent}"));
+        let legacy = pc.join("legacy");
+        let incoming = pc.join("incoming");
+        copy_tree(&offline, &incoming);
+        let chosen = if pick_parent {
+            incoming.clone()
+        } else {
+            incoming.join("data")
+        };
+        let (mut current, db, _) = Storage::discover(&legacy, &pc).unwrap();
+        let before = tree(&pc.join("TimeFold"));
+        let mut session = Session::default();
+        assert!(current.preview_selection(&chosen, Some(&db)).is_err());
+        let report = session.diagnose(&current, Some(&db), Some(chosen)).unwrap();
+        assert!(report.isolation.is_none());
+        assert_eq!(report.folders.iter().filter(|f| f.complete).count(), 3);
+        let plan = session
+            .prepare(
+                &current,
+                Some(&db),
+                report.token,
+                pc.clone(),
+                BTreeSet::from([1, 2, 3]),
+            )
+            .unwrap();
+        let selection = session
+            .execute(&current, Some(&db), &plan.token)
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!(
+            (selection.versions, selection.points, selection.watching),
+            (6, 3, 0)
+        );
+        assert_ne!(selection.target.id, fx.storage.record.active.id);
+        assert_eq!(tree(&pc.join("TimeFold")), before);
+        assert_eq!(tree(&incoming), original);
+        current.queue_selection(selection, Some(&db)).unwrap();
+        drop(db);
+        for boot in 1..=2 {
+            let (s, c, notice) = Storage::discover(&legacy, &pc).unwrap();
+            assert_eq!(s.record.active, plan.library);
+            let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+            crate::storage::commands::start_monitoring(app.handle(), s, c, notice.as_ref())
+                .unwrap();
+            let state = app.state::<AppState>();
+            assert!(
+                toggle_folder_pause(1, false, app.handle().clone(), app.state())
+                    .await
+                    .is_err()
+            );
+            for id in 1..=3 {
+                let output = pc.join(format!("point-{boot}-{id}"));
+                fs::create_dir(&output).unwrap();
+                let mut expected = expected[id as usize - 1].clone();
+                let version;
+                {
+                    let db = state.db.lock().unwrap();
+                    let f = repo::get_folder(&db, id).unwrap().unwrap();
+                    assert_eq!((f.active, f.paused), (id != 2, id != 2));
+                    let files = repo::list_files(&db, id, true).unwrap();
+                    assert_eq!(files.len(), 2);
+                    for file in &files {
+                        assert_eq!(file.note.as_deref(), Some("file note"));
+                        let snapshots = repo::list_snapshots(&db, file.id).unwrap();
+                        assert_eq!(snapshots[0].note.as_deref(), Some("version note"));
+                    }
+                    version = repo::list_snapshots(
+                        &db,
+                        files.iter().find(|f| f.rel_path == "文.txt").unwrap().id,
+                    )
+                    .unwrap()[0]
+                        .id;
+                    let timeline =
+                        serde_json::to_value(folder::timeline(&db, &state.cas, id).unwrap())
+                            .unwrap();
+                    assert_eq!(timeline["points"][0]["note"], "point note");
+                    let mut req = folder::Request {
+                        folder_id: id,
+                        point_id: id,
+                        destination: Some(output.display().to_string()),
+                    };
+                    let p = folder::preview(&db, &state.cas, &req).unwrap();
+                    assert!(p.current_unavailable);
+                    folder::restore(&db, &state.cas, &req, &p.token, false).unwrap();
+                    assert_eq!(tree(&output), expected);
+                    if id == 1 {
+                        req.destination = None;
+                        assert!(folder::preview(&db, &state.cas, &req).is_err());
+                    }
+                }
+                let diff = preview_diff(version, true, app.state()).unwrap();
+                assert!(!serde_json::to_string(&diff).unwrap().contains("unrelated"));
+                let files = pc.join(format!("versions-{boot}-{id}"));
+                fs::create_dir(&files).unwrap();
+                let args=serde_json::from_value(serde_json::json!({"folderId":id,"mode":"export","destination":files,"selectedPaths":["sub/shared.bin","文.txt"],"snapshotPoint":{"kind":"latest"}})).unwrap();
+                let result = run_bulk_recover(args, app.handle(), &state.db, &state.cas).unwrap();
+                assert_eq!(result.succeeded, 2);
+                expected.remove(Path::new("sub/empty"));
+                assert_eq!(tree(&files), expected);
+            }
+            crate::storage::commands::close_on_exit(app.handle()).unwrap();
+            assert_eq!(tree(&other), unrelated);
+            assert_eq!(tree(&incoming), original);
+            assert_eq!(tree(&offline), original);
+            assert!(!fx.source.exists());
+            println!("parent={pick_parent} boot={boot}: 6 version exports, 3 points, notes and empty directories verified, unrelated files and both originals unchanged");
+        }
+    }
+}

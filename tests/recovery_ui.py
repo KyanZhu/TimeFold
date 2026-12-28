@@ -6,6 +6,7 @@ RECOVERY = r"""
 const previous = window.__TAURI_INTERNALS__.invoke;
 window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
   const value = await previous(cmd, args);
+  if (cmd === 'diagnose_library' && window.locked) throw 'storageLocked';
   if (cmd === 'diagnose_library') return {
     token:'review', source:'D:\\TimeFold\\data', issues:[],
     isolation:window.isolate?'storageWalIndexAbsent':null,
@@ -33,7 +34,8 @@ def verify(browser, zh):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(5000)
     page.route("**/*", serve)
-    page.add_init_script(MOCK + STORAGE + RECOVERY + ("window.lang='zh-CN';" if zh else ""))
+    storage = STORAGE.replace("const target =", "const target = window.target =")
+    page.add_init_script(MOCK + storage + RECOVERY + ("window.lang='zh-CN';" if zh else ""))
     page.goto("https://fixture.invalid/index.html?absent")
     lang = "zh" if zh else "en"
     page.evaluate("window.fail='storageLocked'")
@@ -89,6 +91,31 @@ def verify(browser, zh):
     expect(dialog.get_by_role("button")).to_have_count(1)
     screenshot(page, f"recovery-evidence-{lang}")
     assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
+    page.goto("https://fixture.invalid/settings")
+    page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
+    pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
+    alert = page.get_by_role("alert")
+    page.evaluate("window.fail='storageChooseRoot';window.pick=target.path='E:/offline'")
+    pick.click()
+    expect(alert).to_contain_text("data 子目录" if zh else "data subfolder")
+    screenshot(page, f"moved-parent-{lang}")
+    page.evaluate("window.fail='storageForeignControl';window.pick=target.path='E:/offline/data'")
+    pick.click()
+    expect(alert).to_have_count(1)
+    expect(alert).to_contain_text("无法直接接管" if zh else "cannot be opened directly")
+    screenshot(page, f"moved-data-{lang}")
+    retry = page.get_by_role("button", name="只读诊断所选库" if zh else "Diagnose selected library (read-only)")
+    page.evaluate("window.locked=true")
+    retry.click()
+    expect(alert).to_have_count(1)
+    expect(alert).to_contain_text("系统托盘" if zh else "system tray")
+    page.evaluate("window.locked=false")
+    retry.click()
+    expect(dialog.get_by_role("radio")).to_have_count(3)
+    assert page.evaluate("calls.filter(c=>c.cmd==='diagnose_library').at(-1).args.chosen") == "E:/offline/data"
+    cancel.click()
+    expect(alert).to_have_count(0)
+    assert not page.evaluate("calls.some(c=>['select_library','recover_library'].includes(c.cmd))")
     assert not errors, errors
     page.close()
     print("PASS", lang, "first diagnostic, cancel, all, complete, manual, space, evidence")

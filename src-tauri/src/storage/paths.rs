@@ -114,16 +114,51 @@ pub(super) fn check_watches(conn: &Connection, target: &Path, usage: LibraryUse)
 }
 
 pub(super) fn check_watch_path(path: &Path, target: &Path) -> Result<()> {
-    let canonical = crate::watcher::ignore::strip_verbatim(
-        path.canonicalize().unwrap_or_else(|_| path.to_owned()),
-    );
-    if overlaps(path, target) || overlaps(&canonical, target) {
+    let available = watch_drive_available(path).map_err(|error| {
+        AppError::Other(format!(
+            "Overlaps a watched folder or cannot rule out overlap / 与监控目录重叠或无法排除重叠风险: {error}"
+        ))
+    })?;
+    if overlaps(path, target)
+        || (available && path.canonicalize().is_ok_and(|p| overlaps(&ignore::strip_verbatim(p), target)))
+    {
         return fail(format!(
             "Overlaps a watched folder / 与监控目录重叠 {}",
             path.display()
         ));
     }
     Ok(())
+}
+
+// A history copied from another PC may refer to a missing drive. Keep the
+// lexical overlap check, but never probe UNC, mapped network or linked paths.
+pub(crate) fn watch_drive_available(path: &Path) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return fail(CHANGED);
+        };
+        let Prefix::Disk(letter) = prefix.kind() else {
+            return fail(CHANGED);
+        };
+        if !path.is_absolute() || !letter.is_ascii_alphabetic()
+            || path.components().any(|c| matches!(c, Component::ParentDir))
+        {
+            return fail(CHANGED);
+        }
+        let mask = unsafe { GetLogicalDrives() };
+        if mask == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if mask & (1 << (letter.to_ascii_uppercase() - b'A')) == 0 {
+            return Ok(false);
+        }
+        check_components(path)?;
+    }
+    let _ = path;
+    Ok(true)
 }
 
 #[cfg(windows)]

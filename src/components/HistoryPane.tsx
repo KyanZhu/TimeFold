@@ -123,7 +123,7 @@ function RestoreSheet({ open, file, snapshot, stats, pending, onCancel, onConfir
   );
 }
 
-export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; folderPath: string; archived: boolean }) {
+export function HistoryPane({ file, folderPath, archived, paused }: { file: FileEntry; folderPath: string; archived: boolean; paused: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
@@ -156,7 +156,8 @@ export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; f
 
   const statsById = useMemo(() => new Map((lineStats ?? []).map((s) => [s.snapshotId, s])), [lineStats]);
   // The last recorded hash cannot represent live bytes after monitoring stops.
-  const current = useMemo(() => archived ? undefined : snapshots?.find((s) => s.contentHash === file.currentHash), [archived, snapshots, file.currentHash]);
+  const historyOnly = archived || paused;
+  const current = useMemo(() => historyOnly ? undefined : snapshots?.find((s) => s.contentHash === file.currentHash), [historyOnly, snapshots, file.currentHash]);
 
   const visible = useMemo(() => {
     if (!snapshots) return [];
@@ -193,8 +194,8 @@ export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; f
 
   const selected = snapshots?.find((s) => s.id === selectedId) ?? null;
   const selectedIsCurrent = !!selected && selected.id === current?.id;
-  const { data: diff, isFetching: diffLoading } = useDiff(selected && !isImage ? selected.id : undefined, true);
-  const diffStats = diff && !diff.is_binary && !diff.too_large
+  const { data: diff, isFetching: diffLoading } = useDiff(selected && !isImage ? selected.id : undefined, !historyOnly);
+  const diffStats = !historyOnly && diff && !diff.is_binary && !diff.too_large
     ? { added: diff.lines.filter((l) => l.kind === 'insert').length, removed: diff.lines.filter((l) => l.kind === 'delete').length }
     : null;
 
@@ -507,6 +508,7 @@ export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; f
   const preview = (
     <div className="flex-1 min-h-0 flex flex-col px-4 pb-4">
       {previewHeader}
+      {historyOnly && selected && !isImage && <p className="text-xs text-muted-foreground pb-2">{tr('savedComparison')}</p>}
       <div className="flex-1 min-h-0 overflow-auto" key={`${file.id}-${selected?.id ?? 'none'}`}>
         {!selected ? (
           <div className="h-full rounded-lg bg-surface-sunken shadow-[inset_0_0_0_1px_hsl(var(--line))]" />
@@ -568,7 +570,7 @@ export function HistoryPane({ file, folderPath, archived }: { file: FileEntry; f
         <SheetHeader
           icon={<Pencil size={17} />}
           title={name}
-          description={selected ? tr('comparisonTitle', format(new Date(selected.createdAt), "MMMM d 'at' HH:mm:ss")) : null}
+          description={historyOnly ? tr('savedComparison') : selected ? tr('comparisonTitle', format(new Date(selected.createdAt), "MMMM d 'at' HH:mm:ss")) : null}
           onClose={() => setFullDiff(false)}
         />
         <div className="flex-1 min-h-0 px-6 pb-6 pt-3">

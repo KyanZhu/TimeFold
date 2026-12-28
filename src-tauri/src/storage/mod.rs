@@ -344,6 +344,12 @@ impl Storage {
     }
 
     fn read_log(default: &Path, choice: bool) -> Result<Option<Self>> {
+        Self::parse_log(default, choice, default)
+    }
+
+    // Only the read-only recovery inspector may compare a relocated journal
+    // against its recorded origin. Never use that origin for filesystem I/O.
+    fn parse_log(default: &Path, choice: bool, recorded_root: &Path) -> Result<Option<Self>> {
         let mut origins = None;
         let log = default.join(LOG);
         paths::check_components(&log)?;
@@ -410,7 +416,7 @@ impl Storage {
             if history.last() != Some(&next.active) {
                 if !choice
                     && history.is_empty()
-                    && (next.active.path != default || !next.active.default)
+                    && (next.active.path != recorded_root || !next.active.default)
                 {
                     return fail(CHANGED);
                 }

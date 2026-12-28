@@ -184,7 +184,7 @@ fn selection_storage<T>(
 #[tauri::command]
 pub async fn preview_library(app: AppHandle, chosen: PathBuf) -> Response<Selection> {
     tauri::async_runtime::spawn_blocking(move || {
-        selection_storage(&app, |s, c| s.preview_selection(&chosen, c))
+        selection_storage(&app, |s, c| s.preview_selection(&chosen, c).map_err(select::selection_error))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -224,14 +224,14 @@ async fn recovery_action<T: Send + 'static>(
         let session = app.state::<Mutex<RecoverySession>>();
         let mut session = session.try_lock().map_err(|_| "storageLocked")?;
         if app.try_state::<AppState>().is_some() {
-            return selection_storage(&app, |s, c| action(&mut session, s, c));
+            return selection_storage(&app, |s, c| action(&mut session, s, c).map_err(select::selection_error));
         }
         if !matches!(app.state::<Startup>().0.get(), Some(Err(_))) {
             return Err(CHANGED.to_owned());
         }
         let (legacy, local) = storage_roots()?;
         let s = Storage::diagnosis_context(&legacy, &local)?;
-        action(&mut session, &s, None).map_err(String::from)
+        action(&mut session, &s, None).map_err(select::selection_error).map_err(String::from)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -392,7 +392,7 @@ fn initialize(app: &AppHandle) -> Response<Option<Notice>> {
     Ok(notice)
 }
 
-fn start_monitoring<R: tauri::Runtime>(
+pub(super) fn start_monitoring<R: tauri::Runtime>(
     app: &AppHandle<R>,
     storage: Storage,
     conn: Connection,
@@ -417,7 +417,7 @@ fn start_monitoring<R: tauri::Runtime>(
     // protected library, including retained sources and activation records.
     for folder in &folders {
         let path = Path::new(&folder.path);
-        if path.exists() {
+        if (!storage.record.preserve_history || paths::watch_drive_available(path)?) && path.exists() {
             ignore::check_watch(path)?;
         }
     }

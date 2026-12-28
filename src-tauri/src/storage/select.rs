@@ -16,6 +16,7 @@ const ROLLBACK: &str = "Rollback journal present. Preserve all files and recover
 const SPACE: &str = "Not enough space for a verified copy. Free space and retry / 没有足够空间创建校验副本，请释放空间后重试";
 const FORMAT: &str = "Incompatible library. A complete tagged TimeFold library with the current schema is required / 版本不兼容，需要带标识且结构与当前版本一致的完整 TimeFold 备份库";
 const ROOT: &str = "Choose the library root with db.sqlite and cas/.library-id / 请选择包含 db.sqlite 和 cas/.library-id 的完整备份库根目录";
+const FOREIGN: &str = "Another installation controls this library / 此库含有另一套存储控制记录";
 const CONFLICT: &str = "Conflicting library path or identity / 备份库路径或标识冲突";
 const REPLACED: &str =
     "Library changed since preview. Check it again / 预览后备份库已变化，请重新检查";
@@ -100,6 +101,24 @@ fn classify(error: AppError) -> AppError {
         _ => return error,
     };
     AppError::Other(format!("{message}: {error}"))
+}
+
+// Keep detailed diagnostics (including WAL counters) for unclassified errors.
+pub(super) fn selection_error(error: AppError) -> AppError {
+    let error = classify(error);
+    let text = error.to_string();
+    let key = if text.ends_with(ROOT) {
+        "storageChooseRoot"
+    } else if text.ends_with(FOREIGN) {
+        "storageForeignControl"
+    } else if text.contains(BUSY) {
+        "storageLocked"
+    } else if text.contains(ACCESS) {
+        "storageAccessDenied"
+    } else {
+        return error;
+    };
+    AppError::Other(key.into())
 }
 
 // Conflict UI uses stable message keys, without disclosing paths or
@@ -210,7 +229,7 @@ impl Storage {
         } else if root != self.default
             && (root.join(LOG).try_exists()? || receipts(root).try_exists()?)
         {
-            return fail("Another installation controls this library / 此库含有另一套存储控制记录");
+            return fail(FOREIGN);
         }
         if let Some(conn) = source {
             self.record.active.check_source()?;
@@ -290,7 +309,7 @@ impl Storage {
             for lib in self.libraries() {
                 paths::check_watch_path(path, &lib.path)?;
             }
-            if path.exists() {
+            if paths::watch_drive_available(path)? && path.exists() {
                 ignore::check_watch(path).map_err(AppError::Other)?;
             }
         }

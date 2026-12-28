@@ -42,6 +42,7 @@ fn overlap(a: &Path, b: &Path) -> bool {
 
 fn safe_target(db: &Connection, req: &Request, root: &Path) -> Result<PathBuf, AppError> {
     let dest = req.destination.as_deref().map(Path::new).unwrap_or(root);
+    crate::storage::paths::check_components(dest)?;
     directory(dest)?;
     let canonical = ignore::strip_verbatim(dest.canonicalize()?);
     if !ignore::protected_prefixes_in(&canonical).is_empty() || canonical != dest {
@@ -67,9 +68,11 @@ fn plan(db: &Connection, cas: &CasStore, req: &Request) -> Result<Plan, AppError
     let root = Path::new(&f.path);
     let dest = safe_target(db, req, root)?;
     let (point, target) = read_point(db, cas, f.id, req.point_id, &mut HashMap::new())?;
-    // A legacy archive can enclose the active library or now point inside it.
-    // Export only the verified manifest in that case, without walking the root.
-    let current = if req.destination.is_some() && ignore::check_watch(root).is_err() {
+    // A paused or archived path may now belong to an unrelated project.
+    // Export the verified manifest without walking that local directory.
+    let current = if req.destination.is_some()
+        && (f.paused || !f.active || ignore::check_watch(root).is_err())
+    {
         None
     } else {
         match scan(root, Some((db, &f, false))) {

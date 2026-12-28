@@ -5,9 +5,7 @@ use crate::error::AppError;
 
 
 pub(crate) fn check_restore_path(target: &Path) -> Result<(), AppError> {
-    if !target.is_absolute() || target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-        return Err(AppError::Other("Invalid restore path".into()));
-    }
+    crate::storage::paths::check_components(target)?;
     if crate::watcher::ignore::is_protected(target) || target.ancestors().find_map(|p| p.canonicalize().ok())
         .is_some_and(|p| crate::watcher::ignore::is_protected(&crate::watcher::ignore::strip_verbatim(p))) {
         return Err(AppError::Other("Cannot restore into backup storage / 不能还原到备份库内".into()));

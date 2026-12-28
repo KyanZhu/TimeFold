@@ -44,9 +44,10 @@ interface Props {
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   onSelect: (selection: LibrarySelection) => void;
+  onDiagnostic: (error: string, path?: string) => void;
 }
 
-export function Recovery({ original, retry, disabled, onBusy, onSelect }: Props) {
+export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagnostic }: Props) {
   const [report, setReport] = useState<RecoveryReport>();
   const [mode, setMode] = useState<Mode>('recoverAll');
   const [manual, setManual] = useState<number[]>([]);
@@ -67,7 +68,8 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect }: Props)
     try {
       await action();
     } catch (e) {
-      setError(describe(e));
+      if (report) setError(describe(e));
+      else onDiagnostic(String(e), retry);
     } finally {
       setBusy(false);
       onBusy(false);
@@ -77,7 +79,14 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect }: Props)
   function diagnose(source?: string | null) {
     void run(async () => {
       const chosen = source === undefined ? await pickFolder() : source;
-      if (chosen || source === null) setReport(await diagnoseLibrary(chosen));
+      if (chosen || source === null) {
+        try {
+          setReport(await diagnoseLibrary(chosen));
+          onDiagnostic('');
+        } catch (e) {
+          onDiagnostic(String(e), chosen ?? undefined);
+        }
+      }
     });
   }
 
@@ -110,7 +119,6 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect }: Props)
         {tr(retry ? 'recoverRetry' : 'recoverChoose')}
       </Button>
     </div>
-    {!report && problem}
     {report && <Sheet open width={560} label={title} role="alertdialog" dismissible={!busy} onClose={close}>
       <SheetHeader title={title} />
       <div className="min-h-0 overflow-y-auto px-6 pb-2 space-y-3 text-sm leading-relaxed" key={done ? 2 : plan ? 1 : 0}>

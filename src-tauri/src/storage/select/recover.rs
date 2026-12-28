@@ -99,6 +99,103 @@ fn changed() -> AppError {
     AppError::Other("storageSelectionChanged".into())
 }
 
+// Only diagnosis may look one level down. A partial library at the chosen
+// level must never silently select a different tree.
+fn diagnostic_root(chosen: &Path) -> Result<PathBuf> {
+    let root = paths::directory(chosen)?;
+    for path in [
+        root.join("db.sqlite"),
+        root.join("db.sqlite-wal"),
+        root.join("db.sqlite-shm"),
+        root.join("db.sqlite-journal"),
+        root.join("cas"),
+        root.join(LOG),
+        root.join(COPYING),
+        receipts(&root),
+    ] {
+        paths::check_components(&path)?;
+        if path.try_exists()? {
+            return Ok(root);
+        }
+    }
+    let data = root.join("data");
+    paths::check_components(&data)?;
+    if data.try_exists()? {
+        let data = paths::directory(&data)?;
+        for path in [data.join("db.sqlite"), data.join(MARKER)] {
+            paths::check_components(&path)?;
+            if !path.try_exists()? || !paths::plain(&path)?.is_file() {
+                return fail(ROOT);
+            }
+        }
+        return Ok(data);
+    }
+    fail(ROOT)
+}
+
+// Keep the journal and receipts local to the selected directory. A path in
+// an old installation's record is data, never a request to open that path.
+// Neither the parsed Storage nor its activation state escapes this function.
+fn foreign_source(root: &Path, protected: &mut Vec<PathBuf>) -> Result<(Library, Vec<u8>)> {
+    let log = root.join(LOG);
+    let pins = receipts(root);
+    let mut seal = Sha256::new();
+    let mut guards = vec![];
+    for dir in [&log, &pins] {
+        paths::check_components(dir)?;
+        if !dir.try_exists()? {
+            return fail("storageRecordsInvalid");
+        }
+        paths::directory(dir)?;
+        seal.update(paths::identity(dir)?);
+        let mut files = fs::read_dir(dir)?
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        files.sort();
+        for file in files {
+            if file.extension().is_some_and(|s| s == "tmp") {
+                continue;
+            }
+            if !paths::plain(&file)?.is_file() {
+                return fail(CONFLICT);
+            }
+            let guard = snapshot::guard(&file)?;
+            seal.update(paths::identity(&file)?);
+            seal.update(transfer::digest(&guard)?);
+            guards.push(guard);
+        }
+    }
+    let first = log.join("000000000000.json");
+    paths::check_components(&first)?;
+    let first: Record = serde_json::from_slice(&fs::read(first)?)?;
+    let origin = &first.active.path;
+    if !matches!(first.phase, Phase::Preparing { .. })
+        || !origin.is_absolute()
+        || !first.active.default
+        || origin
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return fail("storageRecordsInvalid");
+    }
+    let other = Storage::parse_log(root, false, origin)?.ok_or_else(changed)?;
+    if other.history.first() != Some(&first.active) || other.record.phase != Phase::Ready {
+        return fail("storageOperationPending");
+    }
+    if other.record.active != first.active {
+        return fail("storageRecordsInvalid");
+    }
+    other.receipts_match(false)?;
+    protected.push(pins);
+    protected.extend(other.history.iter().map(|l| l.path.clone()));
+    let local = Library {
+        path: root.to_owned(),
+        ..first.active
+    };
+    local.check_source()?;
+    Ok((local, seal.finalize().to_vec()))
+}
+
 impl Storage {
     // Read the controller and receipts without bootstrapping, repairing, or
     // opening the active DB. Normal reconnect still requires an offline source.
@@ -141,6 +238,9 @@ impl Storage {
     fn review(&self, active: Option<&Connection>, root: &Path, token: String) -> Result<Review> {
         self.ready_for_review()?;
         let root = paths::directory(root)?;
+        for path in [root.join(LOG), root.join(COPYING), receipts(&root)] {
+            paths::check_components(&path)?;
+        }
         let mut protected = vec![];
         let mut controller = None;
         let mut watches = vec![];
@@ -189,9 +289,8 @@ impl Storage {
             && root != self.default
             && self.original_generation(&root).is_none()
         {
-            // A different installation's controller is never selectable
-            // through this branch. Its own Ready record and all receipts
-            // must agree before it can serve as read-only input.
+            // Foreign journals are only evidence for a new independent copy.
+            // Never update, rebase or activate their recorded locations.
             if self
                 .libraries()
                 .any(|lib| paths::overlaps(&lib.path, &root))
@@ -211,18 +310,25 @@ impl Storage {
                 self.record.active.check_source()?;
                 paths::check_watches(db, &root, paths::LibraryUse::NewDestination)?;
             }
-            let other = Self::read(&root)?.ok_or_else(changed)?;
-            other.ready_for_review()?;
-            if other.record.active.path != root
-                || self.libraries().any(|l| l.id == other.record.active.id)
+            let (local, digest) =
+                foreign_source(&root, &mut protected).map_err(|error| match error {
+                    AppError::Json(_) => AppError::Other("storageRecordsInvalid".into()),
+                    AppError::Other(ref s) if s == CHANGED => {
+                        AppError::Other("storageRecordsInvalid".into())
+                    }
+                    _ => error,
+                })?;
+            if self.libraries().any(|l| l.id == local.id)
+                || self.incomplete.contains(&local.id)
+                || self
+                    .origins
+                    .as_ref()
+                    .is_some_and(|o| o.incomplete.contains(&local.id))
             {
                 return fail(CONFLICT);
             }
-            other.record.active.check_source()?;
-            protected.push(receipts(&root));
-            protected.extend(other.history.iter().map(|l| l.path.clone()));
-            controller = Some((other.seq, other.history));
-            other.record.active
+            controller = Some(digest);
+            local
         } else {
             // The alternate controller here is only a read-only set of
             // protections. It never writes a choice or queues the source.
@@ -373,8 +479,14 @@ impl Session {
         chosen: Option<PathBuf>,
     ) -> Result<Report> {
         *self = Self::default();
-        let root = chosen.as_deref().unwrap_or(&s.record.active.path);
-        let report = s.review(active, root, new_id())?.report;
+        let root = chosen.as_deref().map(diagnostic_root).transpose()?;
+        let report = s
+            .review(
+                active,
+                root.as_deref().unwrap_or(&s.record.active.path),
+                new_id(),
+            )?
+            .report;
         self.report = Some(report.clone());
         Ok(report)
     }

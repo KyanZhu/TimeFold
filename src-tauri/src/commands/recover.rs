@@ -158,6 +158,7 @@ pub(crate) fn run_bulk_recover(
         let dest = args.destination.as_deref()
             .ok_or_else(|| AppError::Other("destination required for export mode".into()))?;
         let dest_path = Path::new(dest);
+        crate::storage::paths::check_components(dest_path)?;
         if !dest_path.exists() {
             return Err(AppError::Other(format!("destination does not exist: {dest}")));
         }
@@ -165,6 +166,7 @@ pub(crate) fn run_bulk_recover(
         dest_path
     } else {
 
+        crate::storage::paths::check_components(&folder_path)?;
         if !folder_path.exists() {
             return Err(AppError::Other(format!(
                 "watched folder no longer exists: {}", folder_path.display()
@@ -191,6 +193,10 @@ pub(crate) fn run_bulk_recover(
         .filter(|f| !ignore.is_ignored(&output_root.join(&f.rel_path), false))
         .collect();
 
+    // Validate before conflict detection or skip checks can follow a link.
+    for file in &work {
+        crate::storage::paths::check_components(&output_root.join(&file.rel_path))?;
+    }
 
     if args.mode == RecoverMode::Export && args.conflict_policy.is_none() {
         let conflicts: Vec<String> = work.iter()

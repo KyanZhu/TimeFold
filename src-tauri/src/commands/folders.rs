@@ -211,6 +211,7 @@ pub async fn toggle_folder_pause<R: tauri::Runtime>(
         let mut folder = monitored_folder(&conn, id)?;
         if folder.paused == paused { return Ok(folder); }
         if !paused {
+            crate::storage::paths::check_components(Path::new(&folder.path))?;
             ignore::check_watch(Path::new(&folder.path))?;
             let json: String = conn.query_row("SELECT config_json FROM folders WHERE id=?", [id], |r| r.get(0))
                 .map_err(|e| e.to_string())?;

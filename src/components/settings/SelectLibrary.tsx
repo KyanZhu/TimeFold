@@ -20,7 +20,6 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<LibrarySelection>();
   const [error, setError] = useState('');
-  const [first, setFirst] = useState(initialError);
   const lastFolder = useRef<string>();
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -44,16 +43,14 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
   }
   async function preview(retry?: string) {
     working(true);
-    setError('');
-    lastFolder.current = undefined;
     try {
       const path = retry ?? await pickFolder();
       if (path) {
+        setError('');
         lastFolder.current = path;
         setPlan(await previewLibrary(path));
       }
     } catch (e) {
-      setFirst(old => old || String(e));
       setError(String(e));
     } finally {
       working(false);
@@ -73,7 +70,7 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
 
   return (
     <div className="space-y-2">
-      {first && <Diagnostic key={first} error={first} conflict={conflict} />}
+      {initialError && <Diagnostic key={initialError} error={initialError} conflict={conflict} />}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
           <Database size={14} />{tr('selectLibrary')}
@@ -85,9 +82,10 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
       {legacy && <p className="text-xs text-muted-foreground select-text break-all font-mono">{legacy}</p>}
       {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
-      {error && error !== first && <Diagnostic key={error} error={error} conflict={conflict} />}
+      {error && error !== initialError && <Diagnostic key={error} error={error} conflict={conflict} />}
       <Recovery original={recovery && !conflict} retry={error ? lastFolder.current : undefined}
-        disabled={disabled || busy} onBusy={working} onSelect={setPlan} />
+        disabled={disabled || busy} onBusy={working} onSelect={setPlan}
+        onDiagnostic={(message, path) => { lastFolder.current = path; setError(message); }} />
       {error && lastFolder.current && <Button size="sm" disabled={disabled || busy} onClick={() => void preview(lastFolder.current)}>
         {tr('selectionRetryPreview')}
       </Button>}

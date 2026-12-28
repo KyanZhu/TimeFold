@@ -3,6 +3,7 @@ import { tr } from '@/lib/i18n';
 import { Button } from '@/components/ui/Button';
 
 const problems = [
+  'storageChooseRoot', 'storageForeignControl',
   'storageRecordsInvalid', 'storageMarkerMissing', 'storageOperationPending', 'storageOriginalPresent', 'storageOverlap',
   'storageLocked', 'storageIncompatible', 'storageRootMissing', 'storageSelectionChanged',
   'storageAccessDenied', 'storageCopySpace', 'storageWalUnverified', 'storageRollbackJournal',

@@ -313,7 +313,7 @@ export function FolderDetail() {
                 />
               )}
             </aside>
-            {selectedFile ? <HistoryPane archived={archived} key={folderId} file={selectedFile} folderPath={folder?.path ?? ''} /> : files && <NoSelection files={files} />}
+            {selectedFile ? <HistoryPane archived={archived} paused={!!folder?.paused} key={folderId} file={selectedFile} folderPath={folder?.path ?? ''} /> : files && <NoSelection files={files} />}
           </ErrorBoundary>
         )}
 

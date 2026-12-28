@@ -203,7 +203,7 @@ pub(super) fn inspect(
             || s.protected_controls()
                 .iter()
                 .any(|p| paths::check_watch_path(path, p).is_err())
-            || (path.exists() && ignore::check_watch(path).is_err());
+            || (paths::watch_drive_available(path)? && path.exists() && ignore::check_watch(path).is_err());
         if unsafe_path
             || id <= 0
             || !matches!(row.get::<_, i64>(2), Ok(0 | 1))
