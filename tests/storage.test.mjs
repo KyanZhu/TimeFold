@@ -41,7 +41,12 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
 
   const { StorageStartup } = await server.ssrLoadModule('/src/components/StorageStartup.tsx');
   const { syncLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts');
-  const render = (props) => renderToStaticMarkup(createElement(StorageStartup, props));
+  const render = (props) => {
+    const markup = renderToStaticMarkup(createElement(StorageStartup, props));
+    assert.doesNotMatch(markup, /存储设置（只读）|Storage settings \(read-only\)|restrictedStorage/);
+    if (props.failure) assert.match(markup, />退出<|>Quit</);
+    return markup;
+  };
   for (const language of ['zh-CN', 'en']) {
     await syncLanguage(language);
     const success = render({ notice: { ...plan, error: null } });
@@ -115,7 +120,8 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     assert.ok(automatic.includes(code + ' ' + counters));
     assert.match(automatic, language === 'zh-CN' ? /最后提交记录不一致/ : /disagree on the last commit/);
     const invalid = render({ failure: 'storageRecordsInvalid' });
-    assert.match(invalid, language === 'zh-CN' ? /存储设置（只读）/ : /Storage settings \(read-only\)/);
+    assert.match(invalid, language === 'zh-CN' ? /库内管理记录/ : /Library records/);
+    assert.match(invalid, language === 'zh-CN' ? /迁移和清理已停用/ : /Migration and cleanup are disabled/);
     assert.doesNotMatch(invalid, /storageRecordsInvalid|Select existing database|选择已有数据库/);
     const unsafe = render({ failure: 'storageConflict:' + code + '|' + counters + ' private-name' });
     assert.doesNotMatch(unsafe, /private-name|TFW1/);

@@ -200,7 +200,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             storage::storage_ready,
             storage::storage_location,
-            storage::storage_paths,
             storage::open_storage_location,
             storage::preview_storage,
             storage::migrate_storage,

@@ -53,21 +53,6 @@ pub struct Location {
     default: bool,
 }
 
-#[derive(Serialize)]
-pub struct StoragePaths {
-    preferred: PathBuf,
-}
-
-// Requested from the restricted startup view. An unavailable installation is irrelevant
-// to startup. The read-only error view needs no database or filesystem I/O.
-#[tauri::command]
-pub fn storage_paths() -> Response<StoragePaths> {
-    let (_, local) = storage_roots()?;
-    Ok(StoragePaths {
-        preferred: local.join("TimeFold").join("data"),
-    })
-}
-
 #[tauri::command]
 pub fn storage_location(storage: State<Mutex<Storage>>) -> Response<Location> {
     let s = storage.lock().map_err(|_| CHANGED)?;

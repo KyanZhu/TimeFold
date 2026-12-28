@@ -15,7 +15,6 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
   const value = await invoke(cmd,args);
   switch(cmd) {
     case 'storage_location': return source;
-    case 'storage_paths': return {preferred:'D:\\TimeFold\\data', legacy:target.path};
     case 'plugin:dialog|open': return window.pick;
     case 'preview_storage': throw 'storageLocationLost';
     case 'preview_library':
@@ -26,6 +25,7 @@ window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
         latest:1798372800000, recovery:['offline','conflict'].includes(window.mode),
         conflict:window.mode==='conflict' ? {generations:[2,2]} : undefined, digest:'approved', identity:['original']};
     case 'storage_ready':
+      if (window.mode === 'invalid') throw 'storageRecordsInvalid';
       if (window.mode === 'lost') throw 'storageLocationLost';
       if (window.mode === 'blank') throw 'storageWalIndexBlank|TFW1 w=16512 s=32768 p=4096 i=-1 f=4 c=4 b=0';
       if (window.mode === 'absent') throw 'storageWalIndexAbsent|TFW1 w=16512 s=-1 p=4096 i=-1 f=4 c=4 b=0';
@@ -52,9 +52,26 @@ def verify(browser, zh):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.route("**/*", serve)
     page.add_init_script(MOCK + STORAGE + ("window.lang='zh-CN';" if zh else ""))
+    pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
+    quit_button = page.get_by_role("button", name="退出" if zh else "Quit", exact=True)
+
+    def check_failure(can_select=True):
+        expect(quit_button).to_be_enabled()
+        expect(pick).to_have_count(int(can_select))
+        if can_select:
+            expect(pick).to_be_enabled()
+        expect(page.get_by_text("存储设置（只读）" if zh else "Storage settings (read-only)")).to_have_count(0)
+        assert not page.evaluate("calls.some(c=>['storage_paths','select_library','migrate_storage','list_folders','get_global_settings'].includes(c.cmd))")
+
+    page.goto("https://fixture.invalid/index.html?invalid")
+    expect(page.get_by_role("alert")).to_contain_text("库内管理记录" if zh else "Library records")
+    check_failure(False)
+    expect(page.get_by_role("button")).to_have_count(1)
+    quit_button.click()
+    assert page.evaluate("calls.filter(c=>c.cmd==='storage_quit').length") == 1
     page.goto("https://fixture.invalid/index.html?lost")
     expect(page.get_by_role("alert")).to_contain_text("上次使用的库" if zh else "last library")
-    expect(page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")).to_be_enabled()
+    check_failure()
     page.goto("https://fixture.invalid/index.html?fresh")
     expect(page.get_by_role("dialog")).to_be_visible()
     assert not page.evaluate("calls.some(c=>['preview_library','storage_paths','select_library','plugin:dialog|open'].includes(c.cmd))")
@@ -62,7 +79,6 @@ def verify(browser, zh):
     page.goto("https://fixture.invalid/settings")
     expect(page.get_by_role("dialog")).to_have_count(0)
     page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
-    pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
     expect(pick).to_be_in_viewport()
     expect(page.get_by_role("button", name="迁移数据库" if zh else "Migrate database")).to_be_in_viewport()
     screenshot(page, f"settings-{lang}")
@@ -107,6 +123,7 @@ def verify(browser, zh):
     ]:
         page.goto("https://fixture.invalid/index.html?" + mode)
         expect(page.get_by_text(reason, exact=False)).to_be_visible()
+        check_failure()
         expect(page.get_by_text("临时副本中合并 4 帧" if zh else "applied 4 WAL frames", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="复制诊断码" if zh else "Copy diagnostic code")).to_be_visible()
         assert not page.evaluate("calls.some(c=>['select_library','preview_library','storage_paths','list_folders','migrate_storage'].includes(c.cmd))")
@@ -117,13 +134,7 @@ def verify(browser, zh):
             expect(page.get_by_role("status")).to_contain_text("历史 2026")
             screenshot(page, f"result-{lang}")
         else:
-            expect(pick).to_be_visible()
-            page.get_by_role("button", name="存储设置（只读）" if zh else "Storage settings (read-only)").click()
-            expect(page.get_by_text(r"D:\TimeFold\data", exact=True)).to_be_visible()
-            expect(pick).to_have_count(0)
-            assert not page.evaluate("calls.some(c=>['select_library','migrate_storage','list_folders','get_global_settings'].includes(c.cmd))")
-            screenshot(page, f"restricted-{lang}")
-            page.get_by_role("button", name="返回" if zh else "Back", exact=True).click()
+            check_failure()
             if mode == "conflict":
                 expect(page.get_by_text("ZFileTimeMachine", exact=False)).to_have_count(0)
             screenshot(page, f"{mode}-{lang}")
@@ -169,7 +180,7 @@ def verify(browser, zh):
                 expect(dialog).to_contain_text("历史 2026")
     assert not errors, errors
     page.close()
-    print("PASS", lang, "onboarding, settings, single picker, cancel, invalid, confirm, active path, blank and absent SHM, read-only recovery, conflict")
+    print("PASS", lang, "onboarding, settings, single picker, cancel, invalid, confirm, active path, blank and absent SHM, startup safeguards, conflict")
 
 
 if __name__ == "__main__":
