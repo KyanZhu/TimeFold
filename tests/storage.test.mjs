@@ -109,6 +109,7 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     const warning = render({ failure: 'storageScratchCleanup|' + code + '|' + counters });
     assert.ok(warning.includes(code + ' ' + counters));
     assert.ok(warning.includes(language === 'zh-CN' ? '临时校验文件未能清除' : 'Temporary verification files could not be removed'));
+    assert.ok(warning.includes(language === 'zh-CN' ? '再次选库或正常退出' : 'select the library again or quit normally'));
     assert.ok(!warning.includes('storageScratchCleanup'));
     const automatic = render({ failure: code + '|' + counters });
     assert.ok(automatic.includes(code + ' ' + counters));

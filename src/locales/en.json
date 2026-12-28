@@ -6,7 +6,7 @@
   "storageEvidenceOnly": "This isolated export contains file data only. It cannot be opened as a database. Choose the original library or a complete backup.",
   "recoverExported": "Exported in isolation",
   "recoverExportTotals": "Exported {0} folders in isolation · {1} skipped",
-  "storageScratchCleanup": "Temporary verification files could not be removed and may contain history. Close any program using them and contact support. Do not clear the system temp folder.",
+  "storageScratchCleanup": "Temporary verification files could not be removed and may contain history. Close programs using them, then select the library again or quit normally so TimeFold can retry cleanup. If the warning persists, contact support. Do not empty the system temp folder.",
   "storageChooseRoot": "Choose a folder containing db.sqlite and cas, or its parent if that folder is named data.",
   "storageForeignControl": "The original control records could not be verified. Quit the original app and keep the full folder and its activation receipts together.",
   "recoverReview": "Review recoverable history",

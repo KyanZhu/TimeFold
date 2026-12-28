@@ -55,6 +55,7 @@ fn sidecars(root: &Path) -> Result<(bool, bool)> {
 // The guards end here. This does not authorize activation or check the CAS.
 #[cfg(windows)]
 pub(in crate::storage) fn check_closed_wal(root: &Path) -> Result<()> {
+    retry_scratch();
     let root = paths::directory(root)?;
     let path = root.join("db.sqlite");
     if !paths::plain(&path)?.is_file() {
@@ -132,99 +133,12 @@ impl Snapshot {
     }
 }
 
-// Never look for old scratch folders. Only remove the files we created
-// under this exact directory. SQLite itself owns its transient sidecars.
 #[cfg(windows)]
-struct Scratch {
-    dir: PathBuf,
-    id: String,
-    files: Vec<(PathBuf, String)>,
-    finished: bool,
-}
-
+mod scratch;
 #[cfg(windows)]
-impl Scratch {
-    fn new(parent: &Path) -> Result<Self> {
-        let dir = tempfile::Builder::new()
-            .prefix("TimeFold-check-")
-            .tempdir_in(parent)?
-            .keep();
-        let id = paths::identity(&dir)?;
-        Ok(Self {
-            dir,
-            id,
-            files: vec![],
-            finished: false,
-        })
-    }
-
-    fn copy(&mut self, input: &mut fs::File, name: &str) -> Result<Vec<u8>> {
-        use std::io::Seek;
-        input.rewind()?;
-        let path = self.dir.join(name);
-        let mut output = fs::File::create_new(&path)?;
-        self.files.push((path.clone(), paths::identity(&path)?));
-        if std::io::copy(input, &mut output)? != input.metadata()?.len() {
-            return fail(REPLACED);
-        }
-        drop(output);
-        input.rewind()?;
-        let hash = transfer::digest(input)?;
-        if transfer::digest(fs::File::open(&path)?)? != hash {
-            return fail(REPLACED);
-        }
-        Ok(hash)
-    }
-
-    fn remove(&self) -> Result<()> {
-        paths::check_components(&self.dir)?;
-        if paths::identity(&self.dir)? != self.id {
-            return fail(REPLACED);
-        }
-        let mut removed = Ok(());
-        for (path, id) in &self.files {
-            // A locked main database should not strand a removable WAL.
-            let remove = || {
-                paths::check_components(path)?;
-                if path.try_exists()? {
-                    if !paths::plain(path)?.is_file() || paths::identity(path)? != *id {
-                        return fail(REPLACED);
-                    }
-                    fs::remove_file(path)?;
-                }
-                Ok(())
-            };
-            removed = removed.and(remove());
-        }
-        removed?;
-        fs::remove_dir(&self.dir)?;
-        Ok(())
-    }
-
-    fn finish<T>(mut self, result: Result<T>) -> Result<T> {
-        self.finished = true;
-        if let Err(error) = self.remove() {
-            tracing::error!("Failed to remove private SQLite scratch files: {error}");
-            // Do not allow the evidence fallback to hide a cleanup failure.
-            return match result {
-                Err(first) => fail(format!("storageScratchCleanup|{first}")),
-                Ok(_) => fail("storageScratchCleanup"),
-            };
-        }
-        result
-    }
-}
-
+use scratch::Scratch;
 #[cfg(windows)]
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if !self.finished {
-            if let Err(error) = self.remove() {
-                tracing::error!("Failed to remove private SQLite scratch files: {error}");
-            }
-        }
-    }
-}
+pub(in crate::storage) use scratch::{finish_scratch, retry_scratch};
 
 #[cfg(windows)]
 fn isolated(storage: Option<&Storage>, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
@@ -352,7 +266,6 @@ fn scratch_cleanup_reports_sharing_violations_and_preserves_unowned_files() {
         let err = scratch.finish::<()>(fail(original)).unwrap_err();
         assert_eq!(err.to_string(), format!("storageScratchCleanup|{original}"));
         assert!(!wal.exists());
-        drop(held);
         assert_eq!(
             fs::read(&db).unwrap(),
             if blocked {
@@ -361,6 +274,9 @@ fn scratch_cleanup_reports_sharing_violations_and_preserves_unowned_files() {
                 &b"replacement"[..]
             }
         );
+        drop(held);
+        retry_scratch();
+        assert_eq!(db.exists(), !blocked);
         assert_eq!(fs::read(other).unwrap(), b"sentinel");
         assert_eq!(fs::read(&source).unwrap(), b"fixture");
     }

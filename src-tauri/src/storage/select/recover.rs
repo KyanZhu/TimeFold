@@ -534,6 +534,8 @@ impl Session {
         active: Option<&Connection>,
         chosen: &Path,
     ) -> Result<Preview> {
+        #[cfg(windows)]
+        snapshot::retry_scratch();
         *self = Self::default();
         let root = diagnostic_root(chosen)?;
         s.ready_for_review()?;

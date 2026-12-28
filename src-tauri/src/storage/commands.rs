@@ -299,7 +299,10 @@ pub(super) fn try_close<R: tauri::Runtime>(app: &AppHandle<R>) -> Response<()> {
 
 #[cfg(windows)]
 pub(super) fn close_on_exit<R: tauri::Runtime>(app: &AppHandle<R>) -> Response<()> {
-    close_with_timeout(app, std::time::Duration::from_secs(10))
+    let closed = close_with_timeout(app, std::time::Duration::from_secs(10));
+    // The failed-startup window may have no AppState at all.
+    select::finish_scratch();
+    closed
 }
 
 #[cfg(windows)]

@@ -6,7 +6,7 @@
   "storageEvidenceOnly": "这是隔离导出，仅供取回文件内容，无法启用为数据库。请选择原库或完整备份。",
   "recoverExported": "已隔离导出",
   "recoverExportTotals": "已隔离导出 {0} 个文件夹 · 跳过 {1} 个",
-  "storageScratchCleanup": "临时校验文件未能清除，可能包含历史数据。请关闭占用这些文件的程序，并联系支持人员。请勿清空系统临时目录。",
+  "storageScratchCleanup": "临时校验文件未能清除，可能包含历史数据。请关闭占用这些文件的程序，再次选库或正常退出以重试清理。若仍有提示，请联系支持人员。请勿清空系统临时目录。",
   "storageChooseRoot": "请选择包含 db.sqlite 和 cas 的库目录，或包含该 data 子目录的文件夹。",
   "storageForeignControl": "无法核实原安装的控制记录。请退出原程序，保留完整目录和配套回执。",
   "recoverReview": "预览可恢复的历史",
