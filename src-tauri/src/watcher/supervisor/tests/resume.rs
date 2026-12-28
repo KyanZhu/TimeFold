@@ -62,6 +62,42 @@ fn old_log_and_malformed_checkpoints_are_not_completion_proofs() {
 }
 
 #[test]
+fn malformed_checkpoint_values_are_local_but_query_errors_propagate() {
+    let e = setup();
+    let c = e.db.lock().unwrap();
+    let f = repo::get_folder(&c, e.folder_id).unwrap().unwrap();
+    let key = scan::key(f.id);
+    let mut p = scan::progress(&c, &f).unwrap().unwrap();
+    assert_eq!(p.status, Pending);
+    p.status = Complete;
+    let valid = serde_json::to_string(&p).unwrap();
+    repo::set_setting(&c, &key, &valid).unwrap();
+    assert!(scan::is_complete(&c, &f).unwrap());
+    for expr in [
+        "CAST(value AS BLOB)",
+        "CAST(X'7BFF7D' AS TEXT)",
+        "X'7BFF7D'",
+    ] {
+        c.execute(
+            &format!("UPDATE app_settings SET value={expr} WHERE key=?"),
+            [&key],
+        )
+        .unwrap();
+        c.execute_batch("PRAGMA query_only=ON").unwrap();
+        assert!(!scan::is_complete(&c, &f).unwrap());
+        assert_eq!(scan::progress(&c, &f).unwrap().unwrap().status, Pending);
+        assert!(repo::get_setting(&c, &key).is_err());
+        c.execute_batch("PRAGMA query_only=OFF").unwrap();
+    }
+    c.execute_batch("DROP TABLE app_settings").unwrap();
+    assert!(matches!(
+        scan::is_complete(&c, &f),
+        Err(AppError::Database(_))
+    ));
+    assert!(matches!(scan::progress(&c, &f), Err(AppError::Database(_))));
+}
+
+#[test]
 fn reconcile_content_with_identical_size_and_time_preserves_history_and_notes() {
     let e = setup();
     let first = e.save("memo", "old");

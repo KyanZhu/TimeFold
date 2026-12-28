@@ -236,6 +236,42 @@ fn three_projects_cancel_all_complete_and_manual_then_reopen_twice_and_export() 
 }
 
 #[test]
+fn malformed_scan_key_does_not_block_other_projects_or_verified_history() {
+    for expr in ["CAST(X'7BFF7D' AS TEXT)", "X'7BFF7D'"] {
+        let fx = Fixture::new();
+        let db = existing(&fx.source).unwrap();
+        assert_eq!(
+            db.execute(
+                &format!("UPDATE app_settings SET value={expr} WHERE key='file_scan.v1.3'"),
+                [],
+            )
+            .unwrap(),
+            1
+        );
+        drop(db);
+        let before = tree(&fx.local);
+        let mut session = Session::default();
+        let report = fx.audit(&mut session);
+        assert_eq!(tree(&fx.local), before);
+        assert_eq!(report.folders.len(), 3);
+        for project in &report.folders {
+            assert_eq!(project.scan_complete, project.id != 3);
+            assert_eq!(project.complete, project.id != 3);
+            assert_eq!((project.versions.len(), project.points.len()), (2, 1));
+        }
+        let original = tree(&fx.source);
+        let plan = fx.prepare(&mut session, &[1, 2]);
+        let selected = session
+            .execute(&fx.storage, None, &plan.token)
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!((selected.versions, selected.points), (4, 2));
+        assert_eq!(tree(&fx.source), original);
+    }
+}
+
+#[test]
 fn missing_shared_blob_bad_version_and_bad_point_are_independent() {
     let cases = [
         ("UPDATE snapshots SET size_bytes=0 WHERE id=6",(1,1)),

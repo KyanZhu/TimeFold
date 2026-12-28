@@ -12,7 +12,7 @@ use crate::{
     util::fs::is_temp_file,
     AppError,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::{
     collections::BTreeSet,
     fs,
@@ -30,21 +30,34 @@ pub(crate) fn key(id: i64) -> String {
 }
 
 fn read(conn: &Connection, folder: &Folder) -> Result<Option<Progress>, AppError> {
-    Ok(repo::get_setting(conn, &key(folder.id))?
-        .filter(|json| json.trim_start().starts_with('{'))
-        .and_then(|json| serde_json::from_str::<Progress>(&json).ok())
-        .filter(|p| {
-            p.folder_id == folder.id
-                && p.created_at == folder.created_at
-                && p.generation > 0
-                && p.generation <= i64::MAX as u64
-                && p.scanned <= p.total
-                && p.succeeded
-                    .checked_add(p.failed)
-                    .and_then(|v| v.checked_add(p.skipped))
-                    == Some(p.scanned)
-                && (p.status != Complete || p.succeeded == p.total)
-        }))
+    // A checkpoint is optional evidence for this folder. Only decode SQLite
+    // TEXT with valid UTF-8. Query and column access errors must still surface.
+    let checkpoint = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            [key(folder.id)],
+            |row| {
+                let value = row.get_ref(0)?;
+                Ok(value
+                    .as_str()
+                    .ok()
+                    .filter(|json| json.trim_start().starts_with('{'))
+                    .and_then(|json| serde_json::from_str::<Progress>(json).ok()))
+            },
+        )
+        .optional()?;
+    Ok(checkpoint.flatten().filter(|p| {
+        p.folder_id == folder.id
+            && p.created_at == folder.created_at
+            && p.generation > 0
+            && p.generation <= i64::MAX as u64
+            && p.scanned <= p.total
+            && p.succeeded
+                .checked_add(p.failed)
+                .and_then(|v| v.checked_add(p.skipped))
+                == Some(p.scanned)
+            && (p.status != Complete || p.succeeded == p.total)
+    }))
 }
 
 /// Read-only even for old or malformed records. This does not verify history.

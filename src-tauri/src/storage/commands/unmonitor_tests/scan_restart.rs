@@ -128,6 +128,89 @@ fn exit_waits_for_inflight_write_without_finishing_an_open_transaction() {
 }
 
 #[tokio::test]
+async fn malformed_checkpoints_reconcile_only_when_monitoring_is_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("library");
+    let (_, db, _) = Storage::start(&base).unwrap();
+    let mut folders = Vec::new();
+    for (name, value) in [
+        ("active", "X'7BFF7D'"),
+        ("paused", "CAST(X'7BFF7D' AS TEXT)"),
+    ] {
+        let root = dir.path().join(name);
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("unseen"), name).unwrap();
+        let folder =
+            repo::insert_folder(&db, root.to_str().unwrap(), name, &Default::default()).unwrap();
+        db.execute(
+            &format!("INSERT INTO app_settings(key,value) VALUES (?,{value})"),
+            [scan::key(folder.id)],
+        )
+        .unwrap();
+        folders.push(folder);
+    }
+    let paused = folders[1].id;
+    repo::toggle_folder_pause(&db, paused, true).unwrap();
+    drop(db);
+    for boot in 1..=2 {
+        let app = start(&base);
+        let state = app.state::<AppState>();
+        let p = get_folder_scan_progress(paused, app.state())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((p.status, p.scanned), (Paused, 0));
+        assert!(snapshots::list_files(paused, app.state())
+            .unwrap()
+            .is_empty());
+        let active = folders[0].id;
+        if boot == 1 {
+            wait_until(|| scan::is_complete(&state.db.lock().unwrap(), &folders[0]).unwrap());
+            state
+                .db
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE app_settings SET value=X'7BFF7D' WHERE key=?",
+                    [scan::key(active)],
+                )
+                .unwrap();
+            let pending = get_folder_scan_progress(active, app.state())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(pending.status, Pending);
+            assert!(
+                toggle_folder_pause(active, true, app.handle().clone(), app.state())
+                    .await
+                    .unwrap()
+                    .paused
+            );
+            fs::write(dir.path().join("active/after-pause"), "later").unwrap();
+        } else {
+            toggle_folder_pause(paused, false, app.handle().clone(), app.state())
+                .await
+                .unwrap();
+            wait_until(|| scan::is_complete(&state.db.lock().unwrap(), &folders[1]).unwrap());
+            assert_eq!(
+                get_folder_scan_progress(active, app.state())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                Paused
+            );
+            for folder in &folders {
+                let files = snapshots::list_files(folder.id, app.state()).unwrap();
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].snapshot_count, 1);
+            }
+        }
+        close_on_exit(app.handle()).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn legacy_missing_key_reconciles_automatically_except_in_manual_mode() {
     for manual in [true, false] {
         let dir = tempfile::tempdir().unwrap();
