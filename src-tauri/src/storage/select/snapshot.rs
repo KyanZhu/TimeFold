@@ -8,7 +8,7 @@ pub(super) struct Snapshot {
     pub conn: Connection,
     pub fingerprints: Vec<(String, String, String)>,
     #[cfg(windows)]
-    _scratch: Option<tempfile::TempDir>,
+    scratch: Option<Scratch>,
     _guards: Vec<fs::File>,
 }
 
@@ -64,8 +64,11 @@ pub(in crate::storage) fn check_closed_wal(root: &Path) -> Result<()> {
     let (wal, shm) = sidecars(&root)?;
     if wal {
         let view = isolated(None, &root, db, shm)?;
-        view.conn.execute_batch("PRAGMA query_only=ON")?;
-        transfer::database_hash(&view.conn)?;
+        view.use_view(|view| {
+            view.conn.execute_batch("PRAGMA query_only=ON")?;
+            transfer::database_hash(&view.conn)?;
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -98,43 +101,136 @@ pub(super) fn reader(_storage: &Storage, root: &Path, diagnosis: bool) -> Result
         conn,
         fingerprints: vec![],
         #[cfg(windows)]
-        _scratch: None,
+        scratch: None,
         _guards: vec![db],
     })
 }
 
+impl Snapshot {
+    // Drop statements and the connection before trying to unlink any files.
+    // In particular, never destructure (conn, tempdir, ...) into locals:
+    // on an early return Rust drops those locals in reverse order.
+    pub(super) fn finish<T>(self, result: Result<T>) -> Result<T> {
+        self.release(result).map(|(value, _)| value)
+    }
+
+    // Keep the source guards through publication even when the private
+    // connection and its files must be released before committing.
+    pub(super) fn release<T>(self, result: Result<T>) -> Result<(T, Vec<fs::File>)> {
+        drop(self.conn);
+        #[cfg(windows)]
+        let result = match self.scratch {
+            Some(scratch) => scratch.finish(result),
+            None => result,
+        };
+        result.map(|value| (value, self._guards))
+    }
+
+    pub(super) fn use_view<T>(self, action: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let result = action(&self);
+        self.finish(result)
+    }
+}
+
+// Never look for old scratch folders. Only remove the files we created
+// under this exact directory. SQLite itself owns its transient sidecars.
 #[cfg(windows)]
-fn copy_input(input: &mut fs::File, path: &Path) -> Result<Vec<u8>> {
-    use std::io::Seek;
-    input.rewind()?;
-    let mut output = fs::File::create_new(path)?;
-    if std::io::copy(input, &mut output)? != input.metadata()?.len() {
-        return fail(REPLACED);
+struct Scratch {
+    dir: PathBuf,
+    id: String,
+    files: Vec<(PathBuf, String)>,
+    finished: bool,
+}
+
+#[cfg(windows)]
+impl Scratch {
+    fn new(parent: &Path) -> Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix("TimeFold-check-")
+            .tempdir_in(parent)?
+            .keep();
+        let id = paths::identity(&dir)?;
+        Ok(Self {
+            dir,
+            id,
+            files: vec![],
+            finished: false,
+        })
     }
-    drop(output);
-    input.rewind()?;
-    let hash = transfer::digest(input)?;
-    if transfer::digest(fs::File::open(path)?)? != hash {
-        return fail(REPLACED);
+
+    fn copy(&mut self, input: &mut fs::File, name: &str) -> Result<Vec<u8>> {
+        use std::io::Seek;
+        input.rewind()?;
+        let path = self.dir.join(name);
+        let mut output = fs::File::create_new(&path)?;
+        self.files.push((path.clone(), paths::identity(&path)?));
+        if std::io::copy(input, &mut output)? != input.metadata()?.len() {
+            return fail(REPLACED);
+        }
+        drop(output);
+        input.rewind()?;
+        let hash = transfer::digest(input)?;
+        if transfer::digest(fs::File::open(&path)?)? != hash {
+            return fail(REPLACED);
+        }
+        Ok(hash)
     }
-    Ok(hash)
+
+    fn remove(&self) -> Result<()> {
+        paths::check_components(&self.dir)?;
+        if paths::identity(&self.dir)? != self.id {
+            return fail(REPLACED);
+        }
+        let mut removed = Ok(());
+        for (path, id) in &self.files {
+            // A locked main database should not strand a removable WAL.
+            let remove = || {
+                paths::check_components(path)?;
+                if path.try_exists()? {
+                    if !paths::plain(path)?.is_file() || paths::identity(path)? != *id {
+                        return fail(REPLACED);
+                    }
+                    fs::remove_file(path)?;
+                }
+                Ok(())
+            };
+            removed = removed.and(remove());
+        }
+        removed?;
+        fs::remove_dir(&self.dir)?;
+        Ok(())
+    }
+
+    fn finish<T>(mut self, result: Result<T>) -> Result<T> {
+        self.finished = true;
+        if let Err(error) = self.remove() {
+            tracing::error!("Failed to remove private SQLite scratch files: {error}");
+            // Do not allow the evidence fallback to hide a cleanup failure.
+            return match result {
+                Err(first) => fail(format!("storageScratchCleanup|{first}")),
+                Ok(_) => fail("storageScratchCleanup"),
+            };
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !self.finished {
+            if let Err(error) = self.remove() {
+                tracing::error!("Failed to remove private SQLite scratch files: {error}");
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
 fn isolated(storage: Option<&Storage>, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
-    let (conn, scratch, mut inputs, fingerprints) = private_copy(storage, root, db, true, shm)?;
-    let (pair, index) = inputs.split_at_mut(2);
-    wal::check(
-        &conn,
-        scratch.path(),
-        pair,
-        index.first_mut().map(|(_, f)| f),
-    )?;
-    Ok(Snapshot {
-        conn,
-        fingerprints,
-        _scratch: Some(scratch),
-        _guards: inputs.into_iter().map(|(_, f)| f).collect(),
+    private_copy(storage, root, db, true, shm, |conn, dir, inputs| {
+        let (pair, index) = inputs.split_at_mut(2);
+        wal::check(conn, dir, pair, index.first_mut().map(|(_, f)| f))
     })
 }
 
@@ -148,32 +244,20 @@ pub(super) fn evidence(storage: &Storage, root: &Path) -> Result<Snapshot> {
         Ok((false, _)) => return fail(REPLACED),
         result => result?,
     };
-    let (conn, scratch, inputs, fingerprints) = private_copy(Some(storage), root, db, wal, shm)?;
-    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
-    if wal {
-        let (busy, frames, copied): (i64, i64, i64) =
-            conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?;
-        if busy != 0 || frames < 0 || frames != copied {
-            return fail(JOURNAL);
+    private_copy(Some(storage), root, db, wal, shm, |conn, _, _| {
+        conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
+        if wal {
+            let (busy, frames, copied): (i64, i64, i64) =
+                conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?;
+            if busy != 0 || frames < 0 || frames != copied {
+                return fail(JOURNAL);
+            }
         }
-    }
-    Ok(Snapshot {
-        conn,
-        fingerprints,
-        _scratch: Some(scratch),
-        _guards: inputs.into_iter().map(|(_, f)| f).collect(),
+        Ok(())
     })
 }
-
-#[cfg(windows)]
-type Scratch = (
-    Connection,
-    tempfile::TempDir,
-    Vec<(&'static str, fs::File)>,
-    Vec<(String, String, String)>,
-);
 
 #[cfg(windows)]
 fn private_copy(
@@ -182,7 +266,8 @@ fn private_copy(
     db: fs::File,
     wal: bool,
     shm: bool,
-) -> Result<Scratch> {
+    validate: impl FnOnce(&Connection, &Path, &mut [(&str, fs::File)]) -> Result<()>,
+) -> Result<Snapshot> {
     let mut inputs = vec![("db.sqlite", db)];
     if wal {
         inputs.push(("db.sqlite-wal", guard(&root.join("db.sqlite-wal"))?));
@@ -201,22 +286,82 @@ fn private_copy(
     {
         return fail(CONFLICT);
     }
-    let scratch = tempfile::tempdir_in(scratch_root)?;
-    let dir = scratch.path();
-    let mut fingerprints = vec![];
-    for (name, input) in &mut inputs {
-        // SHM is evidence for the commit boundary and consent. Never let
-        // SQLite read a pre-existing index in either scratch directory.
-        let hash = if *name == "db.sqlite-shm" {
-            transfer::digest(input)?
-        } else {
-            copy_input(input, &dir.join(*name))?
-        };
-        fingerprints.push((
-            name.to_string(),
-            paths::identity(&root.join(*name))?,
-            hex::encode(hash),
-        ));
+    let mut scratch = Scratch::new(&scratch_root)?;
+    let build = || -> Result<_> {
+        let mut fingerprints = vec![];
+        for (name, input) in &mut inputs {
+            // SHM is evidence for the commit boundary and consent. Never let
+            // SQLite read a pre-existing index in either scratch directory.
+            let hash = if *name == "db.sqlite-shm" {
+                transfer::digest(input)?
+            } else {
+                scratch.copy(input, name)?
+            };
+            fingerprints.push((
+                name.to_string(),
+                paths::identity(&root.join(*name))?,
+                hex::encode(hash),
+            ));
+        }
+        let conn = existing(&scratch.dir)?;
+        validate(&conn, &scratch.dir, &mut inputs)?;
+        Ok((conn, fingerprints))
+    };
+    match build() {
+        Ok((conn, fingerprints)) => Ok(Snapshot {
+            conn,
+            fingerprints,
+            scratch: Some(scratch),
+            _guards: inputs.into_iter().map(|(_, f)| f).collect(),
+        }),
+        Err(error) => scratch.finish(Err(error)),
     }
-    Ok((existing(dir)?, scratch, inputs, fingerprints))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn scratch_cleanup_reports_sharing_violations_and_preserves_unowned_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("db.sqlite");
+    fs::write(&source, b"fixture").unwrap();
+    let mut input = fs::File::open(&source).unwrap();
+    let original = "storageWalIndexAbsent|TFW1 w=4152 s=-1 p=4096 i=-1 f=1 c=1 b=0";
+    for blocked in [true, false] {
+        let mut scratch = Scratch::new(fixture.path()).unwrap();
+        scratch.copy(&mut input, "db.sqlite").unwrap();
+        scratch.copy(&mut input, "db.sqlite-wal").unwrap();
+        let db = scratch.dir.join("db.sqlite");
+        let wal = scratch.dir.join("db.sqlite-wal");
+        let other = scratch.dir.join("unrelated");
+        fs::write(&other, b"sentinel").unwrap();
+        let held = if blocked {
+            Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .open(&db)
+                    .unwrap(),
+            )
+        } else {
+            fs::rename(&db, scratch.dir.join("saved")).unwrap();
+            fs::write(&db, b"replacement").unwrap();
+            None
+        };
+        let err = scratch.finish::<()>(fail(original)).unwrap_err();
+        assert_eq!(err.to_string(), format!("storageScratchCleanup|{original}"));
+        assert!(!wal.exists());
+        drop(held);
+        assert_eq!(
+            fs::read(&db).unwrap(),
+            if blocked {
+                &b"fixture"[..]
+            } else {
+                &b"replacement"[..]
+            }
+        );
+        assert_eq!(fs::read(other).unwrap(), b"sentinel");
+        assert_eq!(fs::read(&source).unwrap(), b"fixture");
+    }
 }

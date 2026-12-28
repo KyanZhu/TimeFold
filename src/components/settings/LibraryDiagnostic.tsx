@@ -18,15 +18,18 @@ const problems = [
 ] as const;
 
 export function selectionProblem(error: string, conflict = false) {
-  const [code, detail, ...extra] = error.split('|');
+  const cleanup = error === 'storageScratchCleanup' || error.startsWith('storageScratchCleanup|');
+  const cause = cleanup ? error.slice('storageScratchCleanup|'.length) : error;
+  const [code, detail, ...extra] = cause.split('|');
   const key = problems.find(value => value === code);
   const counters = key?.startsWith('storageWal') && !extra.length && detail
     ? /^TFW1 w=\d+ s=-?\d+ p=\d+ i=-?\d+ f=(-?\d+) c=(-?\d+) b=(-?\d+)$/.exec(detail) : null;
   const diagnostic = counters ? key + ' ' + detail : '';
   const inspection = counters && key?.startsWith('storageWalIndex') && Number(counters[1]) > 0
     && counters[1] === counters[2] && counters[3] === '0' ? tr('walIndexInspection', counters[1]) : '';
+  const message = key ? tr(key) : !cause ? '' : conflict ? tr('storageVerificationFailed') : cause;
   return {
-    message: key ? tr(key) : conflict ? tr('storageVerificationFailed') : error,
+    message: cleanup ? [message, tr('storageScratchCleanup')].filter(Boolean).join(' ') : message,
     diagnostic,
     inspection,
   };

@@ -536,7 +536,7 @@ impl Storage {
     ) -> Result<Selection> {
         let read = || {
             self.preview_closed(root, source, approved)
-                .map(|(plan, _)| plan)
+                .and_then(|(plan, view)| view.finish(Ok(plan)))
                 .map_err(classify)
         };
         if self.resolving() && self.record.phase == Phase::Unresolved && source.is_none() {
@@ -598,12 +598,15 @@ impl Storage {
         // were just compared above and are checked again before the write.
         expected.controller = None;
         expected.blocked_source = None;
+        let _source_guards;
         let mut conn = if let Some(wal) = expected.wal.take() {
             // Only here, after confirmation and startup revalidation, may
             // the new sibling be created. Never open the original for write.
             fs::create_dir(root)?;
             paths::check_components(root)?;
-            let (db, _) = transfer::copy_verified(&plan.target.path, root, &view.conn)?;
+            let copied = transfer::copy_verified(&plan.target.path, root, &view.conn);
+            let ((db, _), guards) = view.release(copied)?;
+            _source_guards = guards;
             write_new(&root.join(COPYING), wal.copy.id.as_bytes())?;
             write_new(&root.join(MARKER), wal.copy.id.as_bytes())?;
             expected.identity = identity(root)?;

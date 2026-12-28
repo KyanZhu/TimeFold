@@ -137,7 +137,7 @@ impl Review {
         files.insert(index.clone());
         let index_digest = transfer::digest(fs::File::open(&index)?)?;
         let report = self.report;
-        drop(self.view);
+        self.view.finish(Ok(()))?;
         let final_review = s.review(active, &report.source, report.token.clone())?;
         if final_review.report != report
             || paths::identity(parent)? != plan.parent
@@ -184,6 +184,7 @@ impl Review {
                 return Err(changed());
             }
         }
+        let (_, _source_guards) = final_review.view.release(Ok(()))?;
         transfer::finish_copy(&plan.library)?;
         paths::sync_dir(parent)?;
         Ok(verified)

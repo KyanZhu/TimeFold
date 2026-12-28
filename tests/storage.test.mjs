@@ -106,6 +106,10 @@ test('storage IPC keeps the preview, confirmation and default request distinct',
     const counters = 'TFW1 w=8272 s=32768 p=4096 i=2 f=0 c=0 b=0';
     const diagnostic = render({ failure: 'storageConflict:' + code + '|' + counters });
     assert.ok(diagnostic.includes(code + ' ' + counters));
+    const warning = render({ failure: 'storageScratchCleanup|' + code + '|' + counters });
+    assert.ok(warning.includes(code + ' ' + counters));
+    assert.ok(warning.includes(language === 'zh-CN' ? '临时校验文件未能清除' : 'Temporary verification files could not be removed'));
+    assert.ok(!warning.includes('storageScratchCleanup'));
     const automatic = render({ failure: code + '|' + counters });
     assert.ok(automatic.includes(code + ' ' + counters));
     assert.match(automatic, language === 'zh-CN' ? /最后提交记录不一致/ : /disagree on the last commit/);

@@ -286,30 +286,33 @@ impl Storage {
                 }
                 result => result?,
             };
-            let db = &watch_view.conn;
-            db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
-            compatible(db)?;
-            if repo::get_setting(db, KEY)?.as_ref() != Some(&current.id) {
-                return fail(CONFLICT);
-            }
-            let mut proof = Sha256::new();
-            proof.update(serde_json::to_vec(&(
-                current,
-                identity(&current.path)?,
-                &watch_view.fingerprints,
-            ))?);
-            proof.update(transfer::digest(fs::File::open(
-                current.path.join("db.sqlite"),
-            )?)?);
-            stamp = Some(hex::encode(proof.finalize()));
-            for path in db
-                .prepare("SELECT path FROM folders ORDER BY id")?
-                .query_map([], |r| r.get::<_, String>(0))?
-            {
-                let path = PathBuf::from(path?);
-                paths::check_watch_path(&path, root)?;
-                watches.push(path);
-            }
+            watch_view.use_view(|watch_view| {
+                let db = &watch_view.conn;
+                db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
+                compatible(db)?;
+                if repo::get_setting(db, KEY)?.as_ref() != Some(&current.id) {
+                    return fail(CONFLICT);
+                }
+                let mut proof = Sha256::new();
+                proof.update(serde_json::to_vec(&(
+                    current,
+                    identity(&current.path)?,
+                    &watch_view.fingerprints,
+                ))?);
+                proof.update(transfer::digest(fs::File::open(
+                    current.path.join("db.sqlite"),
+                )?)?);
+                stamp = Some(hex::encode(proof.finalize()));
+                for path in db
+                    .prepare("SELECT path FROM folders ORDER BY id")?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                {
+                    let path = PathBuf::from(path?);
+                    paths::check_watch_path(&path, root)?;
+                    watches.push(path);
+                }
+                Ok(())
+            })?;
         }
         Ok((watches, stamp))
     }
@@ -542,22 +545,26 @@ impl Session {
             Ok(plan) => Ok(Preview::Switch(Box::new(plan))),
             Err(first) => {
                 let first = selection_error(first);
-                if matches!(
-                    first.to_string().as_str(),
-                    "storageLocked"
-                        | "storageAccessDenied"
-                        | "storageForeignControl"
-                        | "storageRecordsInvalid"
-                        | "storageOperationPending"
-                ) {
+                if first.to_string().starts_with("storageScratchCleanup")
+                    || matches!(
+                        first.to_string().as_str(),
+                        "storageLocked"
+                            | "storageAccessDenied"
+                            | "storageForeignControl"
+                            | "storageRecordsInvalid"
+                            | "storageOperationPending"
+                    )
+                {
                     return Err(first);
                 }
                 let original = active.is_none() && !s.resolving() && root == s.record.active.path;
                 // Recheck the very same root. A failed safety check alone is not
                 // evidence of damage and must never turn into an offer to copy.
                 let report = match s.review(active, &root, new_id()) {
-                    Ok(review) => review.report,
-                    Err(e) if original => return Err(e),
+                    Ok(review) => review.view.finish(Ok(review.report))?,
+                    Err(e) if original || e.to_string().starts_with("storageScratchCleanup") => {
+                        return Err(e)
+                    }
                     Err(_) => return Err(first),
                 };
                 if report.isolation.is_none()
@@ -587,13 +594,12 @@ impl Session {
     ) -> Result<Report> {
         *self = Self::default();
         let root = chosen.as_deref().map(diagnostic_root).transpose()?;
-        let report = s
-            .review(
-                active,
-                root.as_deref().unwrap_or(&s.record.active.path),
-                new_id(),
-            )?
-            .report;
+        let review = s.review(
+            active,
+            root.as_deref().unwrap_or(&s.record.active.path),
+            new_id(),
+        )?;
+        let report = review.view.finish(Ok(review.report))?;
         self.report = Some(report.clone());
         Ok(report)
     }
@@ -630,7 +636,8 @@ impl Session {
         };
         let path = parent.join(format!("TimeFold-{kind}-{id}"));
         s.check_destination(active, report, &path)?;
-        let bytes = review.estimate(&ids)?;
+        let estimate = review.estimate(&ids);
+        let bytes = review.view.finish(estimate)?;
         let plan = Destination {
             token: new_id(),
             library: Library {

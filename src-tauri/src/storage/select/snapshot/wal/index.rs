@@ -130,30 +130,33 @@ impl Evidence {
         if self.frames <= 0 {
             return self.reject("IndexSplit");
         }
-        let scratch = tempfile::tempdir_in(dir)?;
-        for (name, input) in pair {
-            copy_input(input, &scratch.path().join(*name))?;
-        }
-        let reference = existing(scratch.path())?;
-        reference.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
-        let digest = transfer::database_hash(&reference)?;
-        let mut index = fs::File::open(scratch.path().join("db.sqlite-shm"))?;
-        let (a, b) = headers(&mut index)?;
-        if a != b
-            || !valid(&a)
-            || a[12..40] != expected[12..40]
-            || transfer::database_hash(checkpoint)? != digest
-        {
-            return self.reject("IndexRebuild");
-        }
-        // SQLite 3.45 stores the page map and hash tables after byte 135.
-        // Skip lock bytes on the live scratch connection.
-        source.seek(SeekFrom::Start(136))?;
-        index.seek(SeekFrom::Start(136))?;
-        if transfer::digest(source)? != transfer::digest(index)? {
-            return self.reject("IndexMap");
-        }
-        Ok(())
+        let mut scratch = Scratch::new(dir)?;
+        let result = (|| {
+            for (name, input) in pair {
+                scratch.copy(input, name)?;
+            }
+            let reference = existing(&scratch.dir)?;
+            reference.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
+            let digest = transfer::database_hash(&reference)?;
+            let mut index = fs::File::open(scratch.dir.join("db.sqlite-shm"))?;
+            let (a, b) = headers(&mut index)?;
+            if a != b
+                || !valid(&a)
+                || a[12..40] != expected[12..40]
+                || transfer::database_hash(checkpoint)? != digest
+            {
+                return self.reject("IndexRebuild");
+            }
+            // SQLite 3.45 stores the page map and hash tables after byte 135.
+            // Skip lock bytes on the live scratch connection.
+            source.seek(SeekFrom::Start(136))?;
+            index.seek(SeekFrom::Start(136))?;
+            if transfer::digest(source)? != transfer::digest(index)? {
+                return self.reject("IndexMap");
+            }
+            Ok(())
+        })();
+        scratch.finish(result)
     }
 
     // A shorter, frame-aligned WAL can still open and pass integrity

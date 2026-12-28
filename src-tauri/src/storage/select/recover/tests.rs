@@ -1282,3 +1282,200 @@ fn direct_reconnect_after_second_offline_rename() {
         assert_eq!(s.record.active.id, fx.storage.record.active.id);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn scratch_lifecycle() {
+    const STAGE: &str = "TIMEFOLD_WAL_TEST_STAGE";
+    if let Ok(stage) = std::env::var(STAGE) {
+        let temp = std::env::temp_dir();
+        assert_eq!(temp.file_name().unwrap(), "wal-test-temp");
+        let fixture = temp.parent().unwrap();
+        assert_eq!(
+            fs::read(fixture.join("fixture")).unwrap(),
+            b"local WAL test"
+        );
+        let local = fixture.join("local");
+        let legacy = local.join("other");
+        let source = local.join("renamed");
+        let root = source.join("data");
+        let check = |action: &str| {
+            let remaining = tree(&temp);
+            println!("{stage} {action} entries={}", remaining.len());
+            assert!(remaining.is_empty());
+        };
+        match stage.as_str() {
+            "setup" => {
+                let project = local.join("namesake");
+                fs::create_dir_all(project.join("sub/empty")).unwrap();
+                let (s, db, _) = Storage::discover(&legacy, &local).unwrap();
+                let cas = CasStore::managed(s.record.active.clone());
+                let f = repo::insert_folder(
+                    &db,
+                    project.to_str().unwrap(),
+                    "project",
+                    &Default::default(),
+                )
+                .unwrap();
+                for i in 0..57 {
+                    let rel = format!("sub/{i}.txt");
+                    let bytes = format!("fixture version {i}");
+                    fs::write(project.join(&rel), bytes.as_bytes()).unwrap();
+                    let h = cas
+                        .put_with_compression(bytes.as_bytes(), i % 2 == 0)
+                        .unwrap();
+                    let file = repo::upsert_file(&db, f.id, &rel, false, Some(&h), 0).unwrap();
+                    repo::increment_cas_ref(&db, &h, bytes.len() as i64).unwrap();
+                    repo::insert_snapshot(&db, file.id, &h, bytes.len() as i64, 0, "manual")
+                        .unwrap();
+                }
+                folder::capture_manual(&db, &cas, f.id, Some("demo"))
+                    .unwrap()
+                    .unwrap();
+                assert!(!crate::watcher::scan::is_complete(&db, &f).unwrap());
+                drop(db);
+
+                fs::rename(&project, local.join("saved")).unwrap();
+                fs::create_dir(&project).unwrap();
+                fs::write(project.join("other"), "unrelated").unwrap();
+
+                let source = local.join("renamed");
+                fs::rename(local.join("TimeFold"), &source).unwrap();
+
+                let (_, db, _) = Storage::discover(&legacy, &local).unwrap();
+                repo::insert_folder(
+                    &db,
+                    project.to_str().unwrap(),
+                    "current",
+                    &Default::default(),
+                )
+                .unwrap();
+                db.execute_batch("PRAGMA journal_mode=WAL;PRAGMA wal_autocheckpoint=0;PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+                let wal = local.join("TimeFold/data/db.sqlite-wal");
+                repo::set_setting(&db, "example", "earlier").unwrap();
+                let length = wal.metadata().unwrap().len();
+                repo::set_setting(&db, "example", "latest").unwrap();
+                assert!(wal.metadata().unwrap().len() > length);
+                db.set_db_config(
+                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                    true,
+                )
+                .unwrap();
+                drop(db);
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&wal)
+                    .unwrap()
+                    .set_len(length)
+                    .unwrap();
+                fs::remove_file(local.join("TimeFold/data/db.sqlite-shm")).unwrap();
+            }
+            "repeat" => {
+                let mut session = Session::default();
+                let s = Storage::diagnosis_context(&legacy, &local).unwrap();
+                for _ in 0..5 {
+                    let Preview::Recover(report) =
+                        session.choose(&s, None, &s.record.active.path).unwrap()
+                    else {
+                        panic!()
+                    };
+                    assert!(report
+                        .isolation
+                        .as_ref()
+                        .unwrap()
+                        .starts_with("storageWalIndexAbsent|"));
+                    check("evidence");
+                    session.cancel(&report.token);
+                    check("cancel");
+                    let Preview::Switch(_) = session.choose(&s, None, &source).unwrap() else {
+                        panic!()
+                    };
+                    check("healthy");
+                }
+            }
+            "failure" => {
+                let s = Storage::diagnosis_context(&legacy, &local).unwrap();
+                let invalid = fixture.join("malformed");
+                fs::create_dir(&invalid).unwrap();
+                fs::write(invalid.join("db.sqlite"), [0x5a; 4096]).unwrap();
+                fs::write(invalid.join("db.sqlite-wal"), [0x5a; 64]).unwrap();
+                let before = tree(&invalid);
+                for _ in 0..3 {
+                    assert!(snapshot::evidence(&s, &invalid).is_err());
+                    assert!(snapshot::reader(&s, &invalid, true).is_err());
+                    check("malformed input");
+                }
+                assert_eq!(before, tree(&invalid));
+            }
+            "cancel" | "confirm" => {
+                let err = Storage::discover(&legacy, &local)
+                    .err()
+                    .unwrap()
+                    .to_string();
+                assert!(err.starts_with("storageWalIndexAbsent|"), "{err}");
+                println!("{err}");
+                check("failed startup");
+                let mut s = Storage::diagnosis_context(&legacy, &local).unwrap();
+                let mut session = Session::default();
+                let Preview::Switch(plan) = session.choose(&s, None, &source).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(plan.versions, 57);
+                check("selection");
+                if stage == "confirm" {
+                    s.queue_selection(*plan, None).unwrap();
+                    check("queue");
+                }
+            }
+            "activate" | "reopen" => {
+                let (s, db, _) = Storage::discover(&legacy, &local).unwrap();
+                assert_eq!(s.record.active.path, root);
+                assert!(repo::get_folder(&db, 1).unwrap().unwrap().paused);
+                assert_eq!(repo::list_files(&db, 1, false).unwrap().len(), 57);
+                check("open");
+                drop(db);
+            }
+            _ => panic!(),
+        }
+        check("close");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = paths::directory(tmp.path()).unwrap();
+    let temp = dir.join("wal-test-temp");
+    fs::create_dir(&temp).unwrap();
+    fs::write(dir.join("fixture"), b"local WAL test").unwrap();
+    let current = dir.join("local/TimeFold/data");
+    let target = dir.join("local/renamed");
+    let mut before: Option<(BTreeMap<PathBuf, String>, BTreeMap<PathBuf, String>)> = None;
+    for stage in [
+        "setup", "cancel", "repeat", "failure", "confirm", "activate", "reopen",
+    ] {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::select::recover::tests::scratch_lifecycle",
+                "--nocapture",
+            ])
+            .env("TEMP", &temp)
+            .env("TMP", &temp)
+            .env(STAGE, stage)
+            .status()
+            .unwrap();
+        assert!(run.success());
+        println!("{stage} after exit entries={}", tree(&temp).len());
+        assert!(tree(&temp).is_empty());
+        let source = tree(&current);
+        if let Some((old, saved)) = &before {
+            for (p, v) in old {
+                assert_eq!(source.get(p), Some(v));
+            }
+            if matches!(stage, "cancel" | "confirm") {
+                assert_eq!(saved, &tree(&target));
+            }
+        } else {
+            before = Some((source, tree(&target)));
+        }
+        assert_eq!(fs::read(dir.join("fixture")).unwrap(), b"local WAL test");
+    }
+}
