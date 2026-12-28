@@ -32,7 +32,7 @@ export function HistoryTrack({ model, index, disabled, jump }: Props) {
     const { node, date } = mark;
     const id = date ? 'day-' + node.day : 'point-' + node.key;
     const text = date ? node.day : node.scope === 'folder'
-      ? node.record.note?.trim() || format(new Date(node.record.createdAt), 'HH:mm:ss.SSS') : tr('historyInitial');
+      ? node.record.note?.trim() || format(new Date(node.record.createdAt), 'HH:mm') : tr('historyInitial');
     return { node, date, id, text, description: label(mark) };
   }), [marks, locale]);
   useLayoutEffect(() => {

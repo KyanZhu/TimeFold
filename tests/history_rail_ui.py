@@ -23,6 +23,14 @@ window.multi = () => {
     note:'point '+id,source:id%2?'manual':'change', entries:[manifest.entries[id]]})));
 };
 window.refresh = () => callbacks['folder:point']({payload:1});
+window.sameMinute = () => {
+  data.initial = null;
+  data.files = [];
+  data.points = [null, '  ', 'Draft v2'].map((note, i) => ({
+    ...manifest, id: 3 - i, note, createdAt: new Date(2026, 11, 27, 6, 3, 59, 985 + i).getTime()
+  }));
+  refresh();
+};
 window.dense = () => {
   data.points=Array.from({length:300},(_,i)=>({...manifest, source:'manual',
     id:800-i, note:'dense '+(800-i), entries:[manifest.entries[0]]}));
@@ -80,6 +88,7 @@ def exercise(browser, theme, before):
         page.close()
         return
     expect(active).to_contain_text('首次备份文件夹')
+    expect(rail.locator('[data-mark=point-initial]')).to_have_text('16:17')
     expect(slider).to_be_disabled()
     expect(page.get_by_text('revision 1', exact=True)).to_be_visible()
     screenshot(page, 'after-first-'+theme)
@@ -178,9 +187,11 @@ def exercise(browser, theme, before):
     expect(page.get_by_text('预览导出到空目录')).to_have_count(0)
     expect(active).to_contain_text('首次备份文件夹')
     expect(rail.locator('[data-node]')).to_have_count(1)
+    expect(rail.locator('[data-mark=point-initial]')).to_have_text('首次备份文件夹')
     screenshot(page, 'after-partial-'+theme)
     page.evaluate("window.lang='en-US';window.dispatchEvent(new Event('languagechange'))")
     expect(active).to_contain_text('First folder backup')
+    expect(rail.locator('[data-mark=point-initial]')).to_have_text('First folder backup')
     expect(page.get_by_text('Only saved file versions', exact=False)).to_be_visible()
     page.evaluate("data.files=[];data.unavailable=0;refresh()")
     expect(page.get_by_text('No file versions or folder snapshots', exact=False)).to_be_visible()
@@ -214,6 +225,17 @@ def exercise(browser, theme, before):
     assert not page.evaluate("calls.some(c=>['preview_folder','restore_folder','capture_folder'].includes(c.cmd))")
     expect(page.locator('body')).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.evaluate('sameMinute()')
+    marks = rail.locator('.history-point')
+    expect(marks).to_have_text(['06:03', '06:03', 'Draft v2'])
+    for i in [1, 0, 2]:
+        stamp = f'2026-12-27 06:03:59.{985 + i}'
+        mark = marks.nth(i)
+        assert stamp in mark.get_attribute('title')
+        click_mark(page, mark.locator('.history-dot'))
+        expect(active).to_have_attribute('data-node', f'folder-{3 - i}')
+        expect(slider).to_have_attribute('aria-valuetext', stamp)
+        expect(page.get_by_text(stamp, exact=True)).to_be_visible()
     assert not page.evaluate("calls.some(c=>['preview_folder','restore_folder','capture_folder'].includes(c.cmd))")
     assert not errors, errors
     page.close()
