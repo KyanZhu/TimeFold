@@ -81,8 +81,29 @@ export async function listFolders(): Promise<Folder[]> {
   return invoke('list_folders', { includeInactive: true });
 }
 
-export async function listDirectory(root: string, rel: string, globs: string[]): Promise<DirEntryInfo[]> {
-  return invoke('list_directory', { root, rel, globs });
+export const beginFolderRequest = () => invoke<string>('begin_folder_request');
+export const endFolderRequest = (token: string, cancel: boolean) =>
+  invoke<Folder | null>('end_folder_request', { token, cancel });
+export const confirmFolder = (token: string, path: string, config: FolderConfig) =>
+  invoke<Folder>('confirm_folder', { token, path, config });
+
+export async function listDirectory(root: string, rel: string, globs: string[], signal: AbortSignal): Promise<DirEntryInfo[]> {
+  const token = await beginFolderRequest();
+  const cancel = () => { void endFolderRequest(token, true).catch(() => {}); };
+  if (signal.aborted) { cancel(); return []; }
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    let page = await invoke<DirEntryInfo[]>('list_directory', { root, rel, globs, token });
+    const rows = [...page];
+    while (!signal.aborted && page.length === 1024) {
+      page = await invoke<DirEntryInfo[]>('more_directory', { token });
+      rows.push(...page);
+    }
+    return rows;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!signal.aborted) await endFolderRequest(token, false);
+  }
 }
 
 export async function addFolder(path: string, config?: FolderConfig): Promise<Folder> {

@@ -14,7 +14,7 @@ export function useFolders(includeInactive = false) {
 
 // An interrupted scan emits no final event. Invalidation can reuse a pending
 // first read, so discard that response before fetching the committed history.
-function refreshFolderHistory(qc: QueryClient, id: number) {
+export function refreshFolderHistory(qc: QueryClient, id: number) {
   for (const key of ['files', 'folder-timeline']) {
     const filter = { queryKey: [key, id], exact: true };
     void qc.cancelQueries(filter);
@@ -68,6 +68,7 @@ export function useRenameFolder() {
 export function useToggleFolderPause() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: ['pause-folder'],
     mutationFn: ({ id, paused }: { id: number; paused: boolean }) =>
       api.toggleFolderPause(id, paused),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['folders'] }),

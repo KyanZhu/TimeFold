@@ -840,22 +840,29 @@ pub fn set_path_override(
     Ok(rows as u64)
 }
 
-pub fn path_paused(conn: &Connection, folder_id: i64, rel_path: &str, is_dir: bool) -> Result<bool, AppError> {
+pub(crate) fn path_rules(conn: &Connection, folder_id: i64) -> Result<Vec<(String, bool)>, AppError> {
     let mut stmt = conn.prepare_cached(
         "SELECT prefix, no_auto_snapshot FROM path_overrides WHERE folder_id = ?1",
     )?;
     let rules = stmt.query_map(params![folder_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?;
+    Ok(rules.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn path_paused(conn: &Connection, folder_id: i64, rel_path: &str, is_dir: bool) -> Result<bool, AppError> {
+    Ok(matches_pause(&path_rules(conn, folder_id)?, rel_path, is_dir))
+}
+
+pub(crate) fn matches_pause(rules: &[(String, bool)], rel_path: &str, is_dir: bool) -> bool {
     let mut best: Option<(usize, bool)> = None;
-    for rule in rules {
-        let (prefix, paused) = rule?;
+    for (prefix, paused) in rules {
         let applies = prefix.is_empty()
             || (is_dir && rel_path == prefix)
-            || rel_path.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('/'));
+            || rel_path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'));
         if applies && best.map_or(true, |(len, _)| prefix.len() >= len) {
-            best = Some((prefix.len(), paused));
+            best = Some((prefix.len(), *paused));
         }
     }
-    Ok(best.map(|(_, paused)| paused).unwrap_or(false))
+    best.map(|(_, paused)| paused).unwrap_or(false)
 }
 
 pub fn insert_paused_file(

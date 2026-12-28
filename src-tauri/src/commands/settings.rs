@@ -6,7 +6,7 @@ use tauri::State;
 
 const SETTINGS_KEY: &str = "global_settings";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_global_settings(state: State<AppState>) -> Result<GlobalSettings, String> {
     let conn = state.db.lock().map_err(|_| "db lock poisoned")?;
     load(&conn)
@@ -35,7 +35,7 @@ fn save(
     tx.commit().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_global_settings(
     settings: GlobalSettings,
     state: State<AppState>,

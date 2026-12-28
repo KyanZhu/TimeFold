@@ -409,3 +409,5 @@ async fn stopped_history_survives_restart_cleanup_restore_and_readd() {
 mod archive_safety;
 #[cfg(windows)]
 mod scan_restart;
+#[cfg(windows)]
+mod cancel;

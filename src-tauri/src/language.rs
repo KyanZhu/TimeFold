@@ -52,7 +52,7 @@ pub fn text(language: &str, key: &'static str) -> &'static str {
         .unwrap_or(key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_language(
     preference: Option<String>,
     system_locale: String,

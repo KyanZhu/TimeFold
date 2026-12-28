@@ -26,7 +26,7 @@ __TAURI_INTERNALS__.invoke = async (cmd,args) => {
     return;
   }
   if (cmd === 'plugin:dialog|open') return folder.path;
-  if (cmd === 'add_folder') {
+  if (cmd === 'confirm_folder') {
     stopped=false;
     readded=true;
     return {...folder,active:true};

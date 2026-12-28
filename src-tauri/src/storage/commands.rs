@@ -279,6 +279,9 @@ pub(super) fn try_close<R: tauri::Runtime>(app: &AppHandle<R>) -> Response<()> {
     let session = app.try_state::<Mutex<RecoverySession>>();
     let _idle = session.as_ref().map(|s| s.try_lock()).transpose().map_err(|_| "Recovery busy")?;
     let Some(state) = app.try_state::<AppState>() else { return Ok(()); };
+    if !crate::commands::requests::cancel_open(app, true) {
+        return Err("Finishing folder requests".into());
+    }
     let mut supervisor = state.supervisor.try_lock().map_err(|_| "Watcher busy")?;
     supervisor.shutdown()?;
     let mut db = state.db.try_lock().map_err(|_| "Database busy")?;
@@ -435,6 +438,7 @@ pub(super) fn start_monitoring<R: tauri::Runtime>(
     }
     let db = Arc::new(Mutex::new(conn));
     app.manage(Mutex::new(storage));
+    app.manage(crate::commands::requests::Requests::default());
     app.manage(AppState {
         db: db.clone(),
         cas: cas.clone(),

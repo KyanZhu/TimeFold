@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use rusqlite::Connection;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
@@ -184,6 +184,8 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                commands::requests::cancel_open(window.app_handle(), false);
+                let _ = window.emit("folder:cancel-open", ());
                 let should_hide = window
                     .app_handle()
                     .try_state::<AppState>()
@@ -213,6 +215,10 @@ pub fn run() {
             commands::folders::get_platform,
             commands::folders::list_folders,
             commands::folders::add_folder,
+            commands::folders::confirm_folder,
+            commands::requests::begin_folder_request,
+            commands::requests::end_folder_request,
+            commands::browse::more_directory,
             commands::folders::update_folder_config,
             commands::folders::rename_folder,
             commands::folders::remove_folder,

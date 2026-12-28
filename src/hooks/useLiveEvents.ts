@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { diagnostic } from '@/lib/diagnostic';
 import { tr } from '@/lib/i18n';
 import { useEffect, useRef } from 'react';
@@ -37,7 +38,9 @@ export function useLiveEvents() {
     }
 
     const unsubs = [
+      listen<string>('folder:cancel-error', e => toast('error', tr('cancelFolderError', diagnostic(e.payload)))),
       events.onScanProgress(({ folder_id, status }) => {
+        if (status === 'paused') void qc.invalidateQueries({ queryKey: ['folders'] });
         if (status === 'running' || status === 'pending') return;
         void refreshFolderQuery('files', folder_id);
         if (openFolderRef.current === folder_id) {
