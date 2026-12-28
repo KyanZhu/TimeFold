@@ -7,176 +7,141 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-
-  build-linux:
-    name: Linux x86_64
-    runs-on: ubuntu-24.04
+  build:
+    name: TimeFold-${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the existing installer targets for tags. Dispatch builds two test artifacts.
+        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-x64", "macos-universal"]' || '["windows", "macos-arm", "macos-intel", "linux"]') }}
+    runs-on: ${{ startsWith(matrix.platform, 'windows') && 'windows-2025' || matrix.platform == 'linux' && 'ubuntu-24.04' || 'macos-15' }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.95.0'
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: '10'
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: 'pnpm'
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          workspaces: './src-tauri -> target'
+          version: '10.32.1'
 
-      - name: Install system dependencies
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - run: pnpm install
+      - name: Prepare locked build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+          pnpm install --frozen-lockfile
+          mkdir artifacts
 
-      - id: build
-        uses: tauri-apps/tauri-action@v0
+      - name: Build and verify Windows x64 executable
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          pnpm exec tauri build --ci --target x86_64-pc-windows-msvc --no-bundle -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = 'src-tauri/target/x86_64-pc-windows-msvc/release/TimeFold.exe'
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path $exe).Path))
+          try {
+            if ($reader.ReadUInt16() -ne 0x5a4d) { throw 'Missing DOS header' }
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw 'Expected an x64 PE binary'
+            }
+          } finally {
+            $reader.Dispose()
+          }
+          Copy-Item -LiteralPath $exe -Destination artifacts/TimeFold.exe
+
+      - name: Build and verify universal macOS application
+        if: matrix.platform == 'macos-universal'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec tauri build --ci --target universal-apple-darwin --bundles app --no-sign -- --locked
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/TimeFold.app
+          zip=artifacts/TimeFold-macos-universal.zip
+          codesign --force --sign - --timestamp=none "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          test -s "$zip"
+          # Check what the tester will actually extract, including the executable bit.
+          dest="$RUNNER_TEMP/verify"
+          ditto -x -k "$zip" "$dest"
+          app="$dest/TimeFold.app"
+          plist="$app/Contents/Info.plist"
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundlePackageType raw "$plist")" = APPL
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.zfiletimemachine.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$(node -p "require('./package.json').version")"
+          exe="$(plutil -extract CFBundleExecutable raw "$plist")"
+          test "$exe" = TimeFold
+          binary="$app/Contents/MacOS/$exe"
+          test -s "$binary" && test -x "$binary" || exit 1
+          lipo "$binary" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
+
+      - name: Build tag installers
+        if: github.event_name == 'push'
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles appimage,deb,rpm
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in
+            windows)
+              pnpm exec tauri build --ci --bundles nsis,msi -- --locked
+              cp src-tauri/target/release/bundle/{nsis/*.exe,msi/*.msi} artifacts/
+              ;;
+            macos-arm|macos-intel)
+              target=aarch64-apple-darwin
+              if [[ "$PLATFORM" == macos-intel ]]; then target=x86_64-apple-darwin; fi
+              pnpm exec tauri build --ci --bundles dmg --target "$target" -- --locked
+              cp src-tauri/target/"$target"/release/bundle/dmg/*.dmg artifacts/
+              ;;
+            linux)
+              pnpm exec tauri build --ci --bundles appimage,deb,rpm -- --locked
+              cp src-tauri/target/release/bundle/{appimage/*.AppImage,deb/*.deb,rpm/*.rpm} artifacts/
+              ;;
+          esac
 
-      - uses: actions/upload-artifact@v4
+      - name: Record and verify SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- pnpm-lock.yaml src-tauri/Cargo.lock
+          cd artifacts
+          for file in *; do test -f "$file" && test -s "$file" || exit 1; done
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 * > SHA256SUMS.txt
+            shasum -a 256 -c SHA256SUMS.txt
+          else
+            sha256sum * > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          fi
+          echo "Commit `$GITHUB_SHA`" >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: TimeFold-linux
-          path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
+          name: TimeFold-${{ matrix.platform }}
+          path: artifacts/
           if-no-files-found: error
-
-  build-windows:
-    name: Windows x64
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10'
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - run: pnpm install
-
-      - id: build
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles nsis,msi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TimeFold-windows
-          path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
-          if-no-files-found: error
-
-  build-macos-arm:
-    name: macOS Apple Silicon
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10'
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - run: pnpm install
-
-      - id: build
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles dmg --target aarch64-apple-darwin
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TimeFold-macos-arm
-          path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
-          if-no-files-found: error
-
-  build-macos-intel:
-    name: macOS Intel x64
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10'
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - run: pnpm install
-
-      - id: build
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles dmg --target x86_64-apple-darwin
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TimeFold-macos-intel
-          path: "${{ join(fromJSON(steps.build.outputs.artifactPaths), '\n') }}"
-          if-no-files-found: error
-
-  collect-artifacts:
-    name: Collect all release artifacts
-    needs: [build-linux, build-windows, build-macos-arm, build-macos-intel]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist/
-          merge-multiple: true
-
-      - name: List artifacts
-        run: find dist/ -type f | sort
