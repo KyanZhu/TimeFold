@@ -1,8 +1,8 @@
 //! Reconnect a closed library. Only an explicitly approved independent
 //! copy may be activated when the original has a WAL.
 use super::*;
-mod snapshot;
 pub(crate) mod recover;
+mod snapshot;
 #[cfg(windows)]
 pub(super) use snapshot::check_closed_wal;
 
@@ -31,6 +31,10 @@ pub struct Selection {
     pub(super) conflict: Option<Box<Origins>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wal: Option<Box<WalCopy>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocked_source: Option<String>,
     identity: Vec<String>,
     digest: String,
     folders: usize,
@@ -50,6 +54,14 @@ struct WalCopy {
 }
 
 impl Selection {
+    pub(super) fn controller_pin(&self) -> Option<String> {
+        if self.wal.is_some() {
+            None
+        } else {
+            self.controller.clone()
+        }
+    }
+
     pub(super) fn activation(&self) -> &Library {
         self.wal.as_ref().map_or(&self.target, |w| &w.copy)
     }
@@ -109,6 +121,10 @@ pub(super) fn selection_error(error: AppError) -> AppError {
     let text = error.to_string();
     let key = if text.ends_with(ROOT) {
         "storageChooseRoot"
+    } else if text.ends_with(CONFLICT) {
+        "storageOverlap"
+    } else if text.ends_with(REPLACED) || text.ends_with(CHANGED) {
+        "storageSelectionChanged"
     } else if text.ends_with(FOREIGN) {
         "storageForeignControl"
     } else if text.contains(BUSY) {
@@ -166,14 +182,41 @@ pub(super) fn conflict_error(error: AppError) -> String {
     key.into()
 }
 
+fn closed_installation(root: &Path) -> Result<(Library, Vec<u8>)> {
+    // A separate choice journal supersedes the default controller. Do
+    // not infer which library won or follow its paths on another machine.
+    let choice = choice_dir(root);
+    for path in [&choice, &receipts(&choice)] {
+        paths::check_components(path)?;
+        if path.try_exists()? {
+            return fail("storageForeignControl");
+        }
+    }
+    recover::foreign_source(root, &mut Vec::new()).map_err(|e| match classify(e) {
+        AppError::Other(s)
+            if s.starts_with(BUSY) || s.starts_with(ACCESS) || s.starts_with("storage") =>
+        {
+            AppError::Other(s)
+        }
+        _ => AppError::Other("storageRecordsInvalid".into()),
+    })
+}
+
 impl Storage {
-    // Only offer the startup escape hatch for an offline active library with
-    // an intact journal and receipts. Never bootstrap during recovery.
-    pub(super) fn recovery(control: &Path, preferred: &Path) -> Result<Self> {
-        let control = paths::directory(control)?;
-        let mut storage = Self::read(&control)?.ok_or_else(|| AppError::Other(CHANGED.into()))?;
-        storage.preferred = preferred.to_owned();
-        storage.for_recovery()
+    pub(super) fn check_external_controller(&self) -> Result<()> {
+        if let Some(expected) = &self.controller {
+            let path = &self.record.active.path;
+            // A detached drive or renamed installation must not strand the
+            // picker. Its absence never authorizes opening the old path.
+            if !paths::watch_drive_available(path)? || !path.try_exists()? {
+                return Ok(());
+            }
+            let (lib, seal) = closed_installation(path)?;
+            if lib.id != self.record.active.id || &hex::encode(seal) != expected {
+                return fail("storageRecordsInvalid");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn for_recovery(self) -> Result<Self> {
@@ -189,10 +232,20 @@ impl Storage {
     }
 
     fn offline(&self) -> Result<bool> {
-        Ok(!self.record.active.path.join("db.sqlite").try_exists()?)
+        Ok(!paths::watch_drive_available(&self.record.active.path)?
+            || !self.record.active.path.join("db.sqlite").try_exists()?)
     }
 
     fn candidate(&self, root: &Path, source: Option<&Connection>) -> Result<Library> {
+        self.checked_candidate(root, source).map(|(lib, _)| lib)
+    }
+
+    fn checked_candidate(
+        &self,
+        root: &Path,
+        source: Option<&Connection>,
+    ) -> Result<(Library, Option<String>)> {
+        let mut controller = None;
         let known = self.libraries().find(|lib| lib.path == root);
         let generation = self.original_generation(root);
         let resolving = self.resolving();
@@ -217,6 +270,8 @@ impl Storage {
         if root.join(COPYING).try_exists()? {
             return fail("Unfinished migration / 迁移尚未完成");
         }
+        paths::check_components(&root.join(LOG))?;
+        paths::check_components(&receipts(root))?;
         if let Some(seq) = generation.filter(|n| *n > 0) {
             let saved = Self::read(root)?.ok_or_else(|| AppError::Other(CHANGED.into()))?;
             saved.receipts_match(false)?;
@@ -229,13 +284,14 @@ impl Storage {
         } else if root != self.default
             && (root.join(LOG).try_exists()? || receipts(root).try_exists()?)
         {
-            return fail(FOREIGN);
+            // Only a complete, closed default installation still pointing at
+            // this database is eligible. Its recorded paths are never followed.
+            let (local, seal) = closed_installation(root)?;
+            controller = Some((local.id, hex::encode(seal)));
         }
         if let Some(conn) = source {
             self.record.active.check_source()?;
             paths::check_watches(conn, root, paths::LibraryUse::NewDestination)?;
-        } else if !resolving && !self.offline()? {
-            return fail(CHANGED);
         }
         for name in ["db.sqlite", MARKER] {
             let path = root.join(name);
@@ -264,15 +320,25 @@ impl Storage {
             return fail(CONFLICT);
         }
         for lib in self.libraries() {
-            if lib.id == id && lib.path != root && lib.path.try_exists()? {
+            if lib.id == id
+                && lib.path != root
+                && paths::watch_drive_available(&lib.path)?
+                && lib.path.try_exists()?
+            {
                 return fail(CONFLICT);
             }
         }
-        Ok(Library {
-            path: root.to_owned(),
-            id,
-            default: known.is_some_and(|lib| lib.default) || root == self.preferred,
-        })
+        if controller.as_ref().is_some_and(|(pin, _)| pin != &id) {
+            return fail(CHANGED);
+        }
+        Ok((
+            Library {
+                path: root.to_owned(),
+                id,
+                default: known.is_some_and(|lib| lib.default) || root == self.preferred,
+            },
+            controller.map(|(_, seal)| seal),
+        ))
     }
 
     fn inspect(&self, conn: &Connection, target: Library, recovery: bool) -> Result<Selection> {
@@ -303,6 +369,7 @@ impl Storage {
             }
             paths::check_watch_path(path, root)?;
             paths::check_watch_path(path, &receipts(&self.default))?;
+            paths::check_watch_path(path, &receipts(root))?;
             for control in self.protected_controls() {
                 paths::check_watch_path(path, &control)?;
             }
@@ -313,11 +380,34 @@ impl Storage {
                 ignore::check_watch(path).map_err(AppError::Other)?;
             }
         }
+        // Object hashes alone cannot establish that the saved versions are
+        // safe to export or that their recorded lengths match their pins.
+        for path in conn
+            .prepare("SELECT rel_path FROM files")?
+            .query_map([], |r| r.get::<_, String>(0))?
+        {
+            if !crate::snapshot::folder::safe_relative(&path?) {
+                return fail(INVALID);
+            }
+        }
+        if conn
+            .prepare(
+                "SELECT 1 FROM snapshots s JOIN cas_refs c USING(content_hash)
+             WHERE s.size_bytes<>c.size_bytes OR s.size_bytes<0
+                OR typeof(s.size_bytes)<>'integer' OR typeof(s.note) NOT IN ('null','text')
+                OR typeof(s.created_at)<>'integer' OR typeof(s.source)<>'text'",
+            )?
+            .exists([])?
+        {
+            return fail(INVALID);
+        }
         let folders = db::repo::monitored_folders(conn)?;
         transfer::verify_existing(conn, root)?;
         let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
         Ok(Selection {
             wal: None,
+            controller: None,
+            blocked_source: None,
             source: if self.resolving() { target.clone() } else { self.record.active.clone() },
             conflict: self.origins.as_ref().filter(|_| self.resolving()).cloned(),
             recovery,
@@ -342,12 +432,23 @@ impl Storage {
         approved: Option<&WalCopy>,
     ) -> Result<(Selection, snapshot::Snapshot)> {
         let root = paths::directory(root)?;
-        let target = self.candidate(&root, source)?;
+        let (target, controller) = self.checked_candidate(&root, source)?;
+        let (watches, blocked_source) = self.source_watches(source, &root)?;
+        if controller.is_some() {
+            if let Some(db) = source {
+                paths::check_watches(db, &receipts(&root), paths::LibraryUse::NewDestination)?;
+            }
+            for path in &watches {
+                paths::check_watch_path(path, &receipts(&root))?;
+            }
+        }
         let before = identity(&root)?;
         let view = snapshot::open(self, &root)?;
         let conn = &view.conn;
         conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
         let mut plan = self.inspect(conn, target, source.is_none())?;
+        plan.controller = controller;
+        plan.blocked_source = blocked_source;
         if !view.fingerprints.is_empty() {
             let id = approved.map_or_else(new_id, |w| w.copy.id.clone());
             if Uuid::parse_str(&id).map(|v| v.to_string()).ok().as_ref() != Some(&id)
@@ -382,6 +483,9 @@ impl Storage {
                 .query_map([], |r| r.get::<_, String>(0))?
             {
                 paths::check_watch_path(Path::new(&row?), &path)?;
+            }
+            for watch in &watches {
+                paths::check_watch_path(watch, &path)?;
             }
             let bytes = transfer::estimate(&root, conn)?;
             let parent = root.parent().ok_or_else(|| AppError::Other(ROOT.into()))?;
@@ -443,7 +547,7 @@ impl Storage {
         }
         self.receipts_match(false)?;
         read().map_err(|e| {
-            if matches!(&e, AppError::Other(s) if s.starts_with("storageWal")) {
+            if matches!(&e, AppError::Other(s) if s.starts_with("storage")) {
                 return e;
             }
             AppError::Other(format!(
@@ -468,6 +572,8 @@ impl Storage {
             }
             return choice.queue_selection(plan, None);
         }
+        self.ready_for_review()?;
+        self.check_external_controller()?;
         if self.preview(&plan.target.path, source, plan.wal.as_deref())? != plan {
             return fail(REPLACED);
         }
@@ -488,6 +594,10 @@ impl Storage {
             return fail(REPLACED);
         }
         let root = &plan.activation().path;
+        // These pins describe the input, not a potential WAL copy. They
+        // were just compared above and are checked again before the write.
+        expected.controller = None;
+        expected.blocked_source = None;
         let mut conn = if let Some(wal) = expected.wal.take() {
             // Only here, after confirmation and startup revalidation, may
             // the new sibling be created. Never open the original for write.
@@ -518,6 +628,12 @@ impl Storage {
             return fail(REPLACED);
         }
         plan.target.check()?;
+        if let Some(seal) = &plan.controller {
+            let (_, now) = closed_installation(&plan.target.path)?;
+            if &hex::encode(now) != seal {
+                return fail(REPLACED);
+            }
+        }
         if let Some(wal) = &plan.wal {
             wal.copy.check()?;
             db::repo::set_setting(&tx, KEY, &wal.copy.id)?;

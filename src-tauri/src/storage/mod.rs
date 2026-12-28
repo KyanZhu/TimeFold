@@ -271,6 +271,9 @@ pub struct Storage {
     legacy: Option<PathBuf>,
     seq: usize,
     history: Vec<Library>,
+    // Derived only from the last successful selection, never from a path
+    // recorded by the external installation.
+    controller: Option<String>,
     origins: Option<Box<Origins>>,
     incomplete: Vec<String>,
     record: Record,
@@ -347,7 +350,7 @@ impl Storage {
         Self::parse_log(default, choice, default)
     }
 
-    // Only the read-only recovery inspector may compare a relocated journal
+    // Only the read-only inspector may compare a relocated journal
     // against its recorded origin. Never use that origin for filesystem I/O.
     fn parse_log(default: &Path, choice: bool, recorded_root: &Path) -> Result<Option<Self>> {
         let mut origins = None;
@@ -367,6 +370,7 @@ impl Storage {
         }
         entries.sort();
         let mut history = vec![];
+        let mut controller = None;
         let mut record: Option<Record> = None;
         let mut incomplete = vec![];
         for (seq, path) in entries.iter().enumerate() {
@@ -446,6 +450,10 @@ impl Storage {
                 if !valid {
                     return fail(CHANGED);
                 }
+                controller = match record.as_ref().map(|r| &r.phase) {
+                    Some(Phase::Selecting(plan)) => plan.controller_pin(),
+                    _ => None,
+                };
                 history.push(next.active.clone());
             }
             record = Some(next);
@@ -456,6 +464,7 @@ impl Storage {
             legacy: None,
             seq: entries.len(),
             history,
+            controller,
             origins,
             incomplete,
             record,
@@ -493,6 +502,10 @@ impl Storage {
         if (!self.resolving() || record.phase == Phase::Ready)
             && self.history.last() != Some(&record.active)
         {
+            self.controller = match &self.record.phase {
+                Phase::Selecting(plan) => plan.controller_pin(),
+                _ => None,
+            };
             self.history.push(record.active.clone());
         }
         self.record = record;
@@ -546,6 +559,7 @@ impl Storage {
             default,
             seq: 0,
             history: vec![],
+            controller: None,
             origins: None,
             incomplete: vec![],
             record: Record {
@@ -737,7 +751,8 @@ impl Storage {
     }
 
     fn open_recorded(mut storage: Self) -> Result<(Self, Connection, Option<Notice>)> {
-        // Recovery selections intentionally do not open the offline source.
+        storage.check_external_controller()?;
+        // Startup selections intentionally do not open the failed source.
         // Their destination still goes through activate() and revalidation.
         #[cfg(windows)]
         if !matches!(&storage.record.phase, Phase::Selecting(plan) if plan.recovery) {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { tr, type MessageKey } from '@/lib/i18n';
 import { capacity } from '@/lib/storageCapacity';
 import {
-  cancelRecovery, diagnoseLibrary, pickFolder, previewRecovery, recoverLibrary,
+  cancelRecovery, pickFolder, previewRecovery, recoverLibrary,
   type LibrarySelection, type RecoveryDestination, type RecoveryProject, type RecoveryReport,
 } from '@/lib/tauri';
 import { Button } from '@/components/ui/Button';
@@ -39,16 +39,14 @@ function Details({ project: f }: { project: RecoveryProject }) {
 }
 
 interface Props {
-  original?: boolean;
-  retry?: string;
+  report: RecoveryReport;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   onSelect: (selection: LibrarySelection) => void;
-  onDiagnostic: (error: string, path?: string) => void;
+  onClose: () => void;
 }
 
-export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagnostic }: Props) {
-  const [report, setReport] = useState<RecoveryReport>();
+export function Recovery({ report, disabled, onBusy, onSelect, onClose }: Props) {
   const [mode, setMode] = useState<Mode>('recoverAll');
   const [manual, setManual] = useState<number[]>([]);
   const [plan, setPlan] = useState<RecoveryDestination>();
@@ -56,9 +54,9 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagno
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const done = result !== undefined;
-  const isolation = !!report?.isolation;
-  const selected = report?.folders.filter(f => available(f) &&
-    (mode === 'recoverAll' || (mode === 'recoverComplete' ? f.complete : manual.includes(f.id)))) ?? [];
+  const isolation = !!report.isolation;
+  const selected = report.folders.filter(f => available(f) &&
+    (mode === 'recoverAll' || (mode === 'recoverComplete' ? f.complete : manual.includes(f.id))));
 
   async function run(action: () => Promise<void>) {
     if (busy || disabled) return;
@@ -68,58 +66,31 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagno
     try {
       await action();
     } catch (e) {
-      if (report) setError(describe(e));
-      else onDiagnostic(String(e), retry);
+      setError(describe(e));
     } finally {
       setBusy(false);
       onBusy(false);
     }
   }
 
-  function diagnose(source?: string | null) {
-    void run(async () => {
-      const chosen = source === undefined ? await pickFolder() : source;
-      if (chosen || source === null) {
-        try {
-          setReport(await diagnoseLibrary(chosen));
-          onDiagnostic('');
-        } catch (e) {
-          onDiagnostic(String(e), chosen ?? undefined);
-        }
-      }
-    });
-  }
-
   function close() {
     if (busy) return;
-    if (report && !done) void cancelRecovery(report.token).catch(() => undefined);
-    setReport(undefined);
-    setManual([]);
-    setPlan(undefined);
-    setResult(undefined);
-    setMode('recoverAll');
-    setError('');
+    if (!done) void cancelRecovery(report.token).catch(() => undefined);
+    onClose();
   }
 
   function prepare() {
     void run(async () => {
       const parent = await pickFolder();
-      if (parent && report) setPlan(await previewRecovery(report.token, parent, selected.map(f => f.id)));
+      if (parent) setPlan(await previewRecovery(report.token, parent, selected.map(f => f.id)));
     });
   }
 
   const title = done ? tr(isolation ? 'recoverIsolated' : 'recoverDone')
-    : plan ? tr(isolation ? 'recoverConfirmEvidence' : 'recoverConfirm') : tr('recoverReview');
+    : plan ? tr(isolation ? 'recoverConfirmEvidence' : 'recoverConfirm') : tr(isolation ? 'recoverUncertain' : 'recoverReview');
   const enough = !plan || plan.bytes + 16 * 1024 * 1024 <= plan.free;
   const problem = error && <p role="alert" className="text-xs text-destructive break-all select-text">{error}</p>;
-  return <>
-    <div className="flex flex-wrap gap-2">
-      {original && <Button size="sm" disabled={disabled} onClick={() => diagnose(null)}>{tr('recoverOriginal')}</Button>}
-      <Button size="sm" disabled={disabled} onClick={() => diagnose(retry)}>
-        {tr(retry ? 'recoverRetry' : 'recoverChoose')}
-      </Button>
-    </div>
-    {report && <Sheet open width={560} label={title} role="alertdialog" dismissible={!busy} onClose={close}>
+  return <Sheet open width={560} label={title} role="alertdialog" dismissible={!busy} onClose={close}>
       <SheetHeader title={title} />
       <div className="min-h-0 overflow-y-auto px-6 pb-2 space-y-3 text-sm leading-relaxed" key={done ? 2 : plan ? 1 : 0}>
         <p className="text-xs text-muted-foreground select-text break-all">{tr('storageFrom')} · {report.source}</p>
@@ -145,7 +116,7 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagno
           <p className="text-xs">{tr('recoverSpace', capacity(plan.bytes), capacity(plan.free))}</p>
           {!enough && <p className="text-destructive">{tr('storageCopySpace')}</p>}
         </div>}
-        <p className="font-medium">{tr(done ? 'recoverTotals' : 'recoverSelected', selected.length, report.folders.length - selected.length)}</p>
+        <p className="font-medium">{tr(done ? (isolation ? 'recoverExportTotals' : 'recoverTotals') : 'recoverSelected', selected.length, report.folders.length - selected.length)}</p>
         <div className="space-y-2">
           {report.folders.map(f => {
             const included = selected.includes(f);
@@ -160,7 +131,7 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagno
                 <span className={f.complete ? 'text-xs text-primary' : 'text-xs text-destructive'}>
                   {tr(!available(f) ? 'recoverNone' : f.complete ? 'recoverFull' : 'recoverPartial')}
                 </span>
-                <span className="text-xs ml-auto">{tr(included ? (done ? 'recoverSaved' : 'recoverIncluded') : 'recoverSkipped')}</span>
+                <span className="text-xs ml-auto">{tr(included ? (done ? (isolation ? 'recoverExported' : 'recoverSaved') : 'recoverIncluded') : 'recoverSkipped')}</span>
               </div>
               <Details project={f} />
             </section>;
@@ -187,6 +158,5 @@ export function Recovery({ original, retry, disabled, onBusy, onSelect, onDiagno
             {tr('recoverDestination')}
           </Button>}
       </SheetFooter>
-    </Sheet>}
-  </>;
+    </Sheet>;
 }

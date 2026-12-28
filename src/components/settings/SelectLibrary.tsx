@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Database } from 'lucide-react';
 import { locale, tr } from '@/lib/i18n';
-import { pickFolder, previewLibrary, selectLibrary, type LibrarySelection } from '@/lib/tauri';
+import { pickFolder, previewLibrary, selectLibrary, type LibrarySelection, type RecoveryReport } from '@/lib/tauri';
 import { Button } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
 import { Diagnostic } from './LibraryDiagnostic';
@@ -9,18 +9,16 @@ import { Recovery } from './Recovery';
 
 interface Props {
   disabled?: boolean;
-  recovery?: boolean;
   conflict?: boolean;
-  legacy?: string;
   initialError?: string;
   onBusy?: (value: boolean) => void;
 }
 
-export function SelectLibrary({ disabled, recovery, conflict, legacy, initialError, onBusy }: Props) {
+export function SelectLibrary({ disabled, conflict, initialError, onBusy }: Props) {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<LibrarySelection>();
   const [error, setError] = useState('');
-  const lastFolder = useRef<string>();
+  const [report, setReport] = useState<RecoveryReport>();
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!plan) return;
@@ -41,14 +39,15 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
     setBusy(value);
     onBusy?.(value);
   }
-  async function preview(retry?: string) {
+  async function preview() {
     working(true);
     try {
-      const path = retry ?? await pickFolder();
+      const path = await pickFolder();
       if (path) {
         setError('');
-        lastFolder.current = path;
-        setPlan(await previewLibrary(path));
+        const result = await previewLibrary(path);
+        if ('token' in result) setReport(result);
+        else setPlan(result);
       }
     } catch (e) {
       setError(String(e));
@@ -75,26 +74,17 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
         <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
           <Database size={14} />{tr('selectLibrary')}
         </Button>
-        {legacy && <Button size="sm" onClick={() => void preview(legacy)} disabled={disabled || busy}>
-          {tr('previewLegacy')}
-        </Button>}
       </div>
-      {legacy && <p className="text-xs text-muted-foreground select-text break-all font-mono">{legacy}</p>}
-      {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
       {error && error !== initialError && <Diagnostic key={error} error={error} conflict={conflict} />}
-      <Recovery original={recovery && !conflict} retry={error ? lastFolder.current : undefined}
-        disabled={disabled || busy} onBusy={working} onSelect={setPlan}
-        onDiagnostic={(message, path) => { lastFolder.current = path; setError(message); }} />
-      {error && lastFolder.current && <Button size="sm" disabled={disabled || busy} onClick={() => void preview(lastFolder.current)}>
-        {tr('selectionRetryPreview')}
-      </Button>}
+      {report && <Recovery report={report} disabled={disabled || busy} onBusy={working}
+        onSelect={setPlan} onClose={() => setReport(undefined)} />}
       {plan && <Sheet open label={tr(plan.wal ? 'walCopyConfirm' : 'selectionConfirm')} role="alertdialog" dismissible={!busy} onClose={() => setPlan(undefined)}>
         <h2 className="px-5 pt-5 pb-3 shrink-0 text-md font-semibold">{tr(plan.wal ? 'walCopyConfirm' : 'selectionConfirm')}</h2>
         <div className="min-h-0 overflow-y-auto px-5 space-y-3 text-sm leading-relaxed">
           <dl className="text-xs space-y-2">
             {[
-              ...(plan.conflict ? [] : [[tr(plan.recovery ? 'selectionOffline' : 'storageFrom'), plan.source.path]]),
+              ...(plan.conflict ? [] : [[tr('storageFrom'), plan.source.path]]),
               [tr(plan.wal ? 'walOriginal' : 'storageTo'), plan.target.path],
               ...(plan.wal ? [[tr('storageTo'), plan.wal.copy.path]] : []),
             ].map(([label, path]) => (

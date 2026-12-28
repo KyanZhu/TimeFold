@@ -56,20 +56,15 @@ pub struct Location {
 #[derive(Serialize)]
 pub struct StoragePaths {
     preferred: PathBuf,
-    legacy: Option<PathBuf>,
 }
 
-// Requested only from Settings. An unavailable installation is irrelevant
+// Requested from the restricted startup view. An unavailable installation is irrelevant
 // to startup. The read-only error view needs no database or filesystem I/O.
 #[tauri::command]
-pub fn storage_paths(app: AppHandle) -> Response<StoragePaths> {
-    let (legacy, local) = storage_roots()?;
-    let show_legacy = app.try_state::<AppState>().is_some()
-        && paths::check_components(&legacy).is_ok()
-        && legacy.join("db.sqlite").is_file();
+pub fn storage_paths() -> Response<StoragePaths> {
+    let (_, local) = storage_roots()?;
     Ok(StoragePaths {
         preferred: local.join("TimeFold").join("data"),
-        legacy: show_legacy.then_some(legacy),
     })
 }
 
@@ -174,7 +169,7 @@ fn selection_storage<T>(
         return Err(CHANGED.to_owned());
     }
     let (legacy, local) = storage_roots()?;
-    let mut storage = Storage::startup_selection(&legacy, &local)?;
+    let mut storage = Storage::diagnosis_context(&legacy, &local)?;
     if storage.resolving() {
         return action(&mut storage, None).map_err(select::conflict_error);
     }
@@ -182,12 +177,8 @@ fn selection_storage<T>(
 }
 
 #[tauri::command]
-pub async fn preview_library(app: AppHandle, chosen: PathBuf) -> Response<Selection> {
-    tauri::async_runtime::spawn_blocking(move || {
-        selection_storage(&app, |s, c| s.preview_selection(&chosen, c).map_err(select::selection_error))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub(crate) async fn preview_library(app: AppHandle, chosen: PathBuf) -> Response<select::recover::Preview> {
+    recovery_action(app, move |r, s, c| r.choose(s, c, &chosen)).await
 }
 
 #[tauri::command]
@@ -404,6 +395,7 @@ pub(super) fn start_monitoring<R: tauri::Runtime>(
     }
     for lib in storage.libraries() {
         ignore::protect_path(&lib.path);
+        ignore::protect_path(&receipts(&lib.path));
     }
     let library = storage.record.active.clone();
     let data_dir = library.path.clone();

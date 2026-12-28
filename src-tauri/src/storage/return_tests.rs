@@ -648,7 +648,7 @@ fn conflict_keeps_custom_library_and_ignores_stale_legacy_after_activation() {
     fs::rename(&custom, local.join("detached")).unwrap();
     assert!(Storage::discover(&old, &local).is_err());
     assert!(!custom.exists());
-    let mut s = Storage::startup_selection(&old, &local).unwrap();
+    let mut s = Storage::diagnosis_context(&old, &local).unwrap();
     let plan = s.preview_selection(&new, None).unwrap();
     s.queue_selection(plan, None).unwrap();
     for _ in 0..2 {

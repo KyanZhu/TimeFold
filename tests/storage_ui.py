@@ -81,12 +81,9 @@ def verify(browser, zh):
     cancel.click()
     expect(dialog).to_have_count(0)
     assert not page.evaluate("calls.some(c=>['select_library','migrate_storage'].includes(c.cmd))")
-    dialogs = page.evaluate("calls.filter(c=>c.cmd==='plugin:dialog|open').length")
-    page.get_by_role("button", name="预览旧版备份库" if zh else "Preview previous library").click()
-    expect(dialog).to_contain_text("历史 2026")
-    assert page.evaluate("calls.filter(c=>c.cmd==='plugin:dialog|open').length") == dialogs
-    cancel.click()
-    assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
+    expect(page.get_by_role("button", name="预览旧版备份库" if zh else "Preview previous library")).to_have_count(0)
+    expect(pick).to_have_count(1)
+    assert not page.evaluate("calls.some(c=>c.cmd==='storage_paths')")
     pick.click()
     confirm.click()
     assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.digest)") == ["approved"]
@@ -116,11 +113,7 @@ def verify(browser, zh):
             screenshot(page, f"restricted-{lang}")
             page.get_by_role("button", name="返回" if zh else "Back", exact=True).click()
             if mode == "conflict":
-                legacy = page.get_by_text("ZFileTimeMachine", exact=False)
-                expect(legacy).to_be_hidden()
-                page.locator("summary").click()
-                expect(legacy).to_be_visible()
-                page.locator("summary").click()
+                expect(page.get_by_text("ZFileTimeMachine", exact=False)).to_have_count(0)
             screenshot(page, f"{mode}-{lang}")
             pick.click()
             expect(confirm).to_be_in_viewport()
@@ -141,18 +134,18 @@ def verify(browser, zh):
                       configurable: true, value: {writeText: async value => { window.copiedCode = value; }}
                     });
                 }""", diagnostic)
-                page.get_by_role("button", name="重新预览" if zh else "Retry preview").click()
+                pick.click()
                 expect(page.get_by_text("本轮 WAL 日志帧" if zh else "current WAL", exact=False)).to_be_visible()
                 page.get_by_role("button", name="复制诊断码" if zh else "Copy diagnostic code").click()
                 assert page.evaluate("window.copiedCode") == diagnostic.replace("|", " ")
                 assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
-                page.evaluate("window.fail=null; window.wal=true; window.pick=null")
-                page.get_by_role("button", name="重新预览" if zh else "Retry preview").click()
+                page.evaluate("window.fail=null; window.wal=true; window.pick=window.libraryRoot")
+                pick.click()
                 page.evaluate("window.pick=window.libraryRoot")
                 expect(dialog).to_contain_text("TimeFold-recovered-example")
                 expect(dialog).to_contain_text("13 MB")
                 expect(dialog).to_contain_text("保留原库及日志" if zh else "logs stay intact")
-                recover = dialog.get_by_role("button", name="重启并恢复到副本" if zh else "Restart and recover to a copy")
+                recover = dialog.get_by_role("button", name="确认创建副本并重启" if zh else "Create copy and restart")
                 expect(recover).to_be_in_viewport()
                 cancel.click()
                 assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
@@ -161,10 +154,10 @@ def verify(browser, zh):
                 assert page.evaluate("calls.find(c=>c.cmd==='select_library').args.plan.wal.copy.path.endsWith('TimeFold-recovered-example')")
                 assert page.evaluate("calls.filter(c=>c.cmd==='select_library').map(c=>c.args.plan.conflict.generations)") == [[2, 2]]
             else:
-                expect(dialog).to_contain_text("离线" if zh else "offline")
+                expect(dialog).to_contain_text("历史 2026")
     assert not errors, errors
     page.close()
-    print("PASS", lang, "onboarding, settings, legacy preview, cancel, invalid, confirm, active path, blank and absent SHM, read-only recovery, conflict")
+    print("PASS", lang, "onboarding, settings, single picker, cancel, invalid, confirm, active path, blank and absent SHM, read-only recovery, conflict")
 
 
 if __name__ == "__main__":

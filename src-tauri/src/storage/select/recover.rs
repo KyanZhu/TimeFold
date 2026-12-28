@@ -99,10 +99,15 @@ fn changed() -> AppError {
     AppError::Other("storageSelectionChanged".into())
 }
 
-// Only diagnosis may look one level down. A partial library at the chosen
+// Selection and diagnosis share the same one-level resolver. A partial library at the chosen
 // level must never silently select a different tree.
 fn diagnostic_root(chosen: &Path) -> Result<PathBuf> {
     let root = paths::directory(chosen)?;
+    let index = root.join("history-unknown.json");
+    paths::check_components(&index)?;
+    if index.try_exists()? {
+        return fail("storageEvidenceOnly");
+    }
     for path in [
         root.join("db.sqlite"),
         root.join("db.sqlite-wal"),
@@ -130,13 +135,32 @@ fn diagnostic_root(chosen: &Path) -> Result<PathBuf> {
         }
         return Ok(data);
     }
+    // An export parent can contain unrelated files. Inspect only the
+    // generated child name and its index, never recursively search for a DB.
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("TimeFold-evidence-")
+        {
+            let index = entry.path().join("history-unknown.json");
+            paths::check_components(&index)?;
+            if index.try_exists()? {
+                return fail("storageEvidenceOnly");
+            }
+        }
+    }
     fail(ROOT)
 }
 
 // Keep the journal and receipts local to the selected directory. A path in
 // an old installation's record is data, never a request to open that path.
 // Neither the parsed Storage nor its activation state escapes this function.
-fn foreign_source(root: &Path, protected: &mut Vec<PathBuf>) -> Result<(Library, Vec<u8>)> {
+pub(super) fn foreign_source(
+    root: &Path,
+    protected: &mut Vec<PathBuf>,
+) -> Result<(Library, Vec<u8>)> {
     let log = root.join(LOG);
     let pins = receipts(root);
     let mut seal = Sha256::new();
@@ -198,7 +222,7 @@ fn foreign_source(root: &Path, protected: &mut Vec<PathBuf>) -> Result<(Library,
 
 impl Storage {
     // Read the controller and receipts without bootstrapping, repairing, or
-    // opening the active DB. Normal reconnect still requires an offline source.
+    // opening the active DB. The caller must protect every recorded watch.
     pub(crate) fn diagnosis_context(legacy: &Path, local: &Path) -> Result<Self> {
         let (control, preferred) = Self::locations(local)?;
         let mut s = if control == choice_dir(&preferred) {
@@ -215,7 +239,7 @@ impl Storage {
         Ok(s)
     }
 
-    fn ready_for_review(&self) -> Result<()> {
+    pub(in crate::storage) fn ready_for_review(&self) -> Result<()> {
         if self.resolving() && self.record.phase == Phase::Unresolved {
             return Ok(());
         }
@@ -227,6 +251,7 @@ impl Storage {
         if current.record != self.record
             || current.seq != self.seq
             || current.history != self.history
+            || current.controller != self.controller
             || current.origins != self.origins
             || current.incomplete != self.incomplete
         {
@@ -235,15 +260,15 @@ impl Storage {
         Ok(())
     }
 
-    fn review(&self, active: Option<&Connection>, root: &Path, token: String) -> Result<Review> {
-        self.ready_for_review()?;
-        let root = paths::directory(root)?;
-        for path in [root.join(LOG), root.join(COPYING), receipts(&root)] {
-            paths::check_components(&path)?;
-        }
-        let mut protected = vec![];
-        let mut controller = None;
+    // A failed startup can still have a database. Read its paths only from a
+    // guarded view; an unproven view must never become the selected database.
+    pub(super) fn source_watches(
+        &self,
+        active: Option<&Connection>,
+        root: &Path,
+    ) -> Result<(Vec<PathBuf>, Option<String>)> {
         let mut watches = vec![];
+        let mut stamp = None;
         if active.is_none()
             && !self.resolving()
             && root != self.record.active.path
@@ -267,15 +292,37 @@ impl Storage {
             if repo::get_setting(db, KEY)?.as_ref() != Some(&current.id) {
                 return fail(CONFLICT);
             }
+            let mut proof = Sha256::new();
+            proof.update(serde_json::to_vec(&(
+                current,
+                identity(&current.path)?,
+                &watch_view.fingerprints,
+            ))?);
+            proof.update(transfer::digest(fs::File::open(
+                current.path.join("db.sqlite"),
+            )?)?);
+            stamp = Some(hex::encode(proof.finalize()));
             for path in db
                 .prepare("SELECT path FROM folders ORDER BY id")?
                 .query_map([], |r| r.get::<_, String>(0))?
             {
                 let path = PathBuf::from(path?);
-                paths::check_watch_path(&path, &root)?;
+                paths::check_watch_path(&path, root)?;
                 watches.push(path);
             }
         }
+        Ok((watches, stamp))
+    }
+
+    fn review(&self, active: Option<&Connection>, root: &Path, token: String) -> Result<Review> {
+        self.ready_for_review()?;
+        let root = paths::directory(root)?;
+        for path in [root.join(LOG), root.join(COPYING), receipts(&root)] {
+            paths::check_components(&path)?;
+        }
+        let mut protected = vec![];
+        let mut controller = None;
+        let (watches, _) = self.source_watches(active, &root)?;
         let source = if !self.resolving() && root == self.record.active.path {
             if active.is_some() {
                 return fail(BUSY);
@@ -289,8 +336,7 @@ impl Storage {
             && root != self.default
             && self.original_generation(&root).is_none()
         {
-            // Foreign journals are only evidence for a new independent copy.
-            // Never update, rebase or activate their recorded locations.
+            // Never update or follow the locations named in a foreign journal.
             if self
                 .libraries()
                 .any(|lib| paths::overlaps(&lib.path, &root))
@@ -334,7 +380,7 @@ impl Storage {
             // protections. It never writes a choice or queues the source.
             if let Some(choice) = self.manual_choice(&root, active)? {
                 choice.candidate(&root, None)?
-            } else if active.is_none() && !self.resolving() && !self.offline()? {
+            } else if active.is_none() && self.origins.is_none() && !self.offline()? {
                 let legacy = self.legacy.as_ref().ok_or_else(changed)?;
                 let choice = Self::choice_preview(legacy, &self.preferred)?;
                 if !choice.resolving() {
@@ -471,7 +517,68 @@ impl Storage {
     }
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Preview {
+    Switch(Box<Selection>),
+    Recover(Report),
+}
+
 impl Session {
+    pub(crate) fn choose(
+        &mut self,
+        s: &Storage,
+        active: Option<&Connection>,
+        chosen: &Path,
+    ) -> Result<Preview> {
+        *self = Self::default();
+        let root = diagnostic_root(chosen)?;
+        s.ready_for_review()?;
+        s.check_external_controller()?;
+        if active.is_some() && root == s.record.active.path {
+            return fail("storageOriginalPresent");
+        }
+        match s.preview_selection(&root, active) {
+            Ok(plan) => Ok(Preview::Switch(Box::new(plan))),
+            Err(first) => {
+                let first = selection_error(first);
+                if matches!(
+                    first.to_string().as_str(),
+                    "storageLocked"
+                        | "storageAccessDenied"
+                        | "storageForeignControl"
+                        | "storageRecordsInvalid"
+                        | "storageOperationPending"
+                ) {
+                    return Err(first);
+                }
+                let original = active.is_none() && !s.resolving() && root == s.record.active.path;
+                // Recheck the very same root. A failed safety check alone is not
+                // evidence of damage and must never turn into an offer to copy.
+                let report = match s.review(active, &root, new_id()) {
+                    Ok(review) => review.report,
+                    Err(e) if original => return Err(e),
+                    Err(_) => return Err(first),
+                };
+                if report.isolation.is_none()
+                    && report.issues.is_empty()
+                    && !report.folders.iter().any(|f| {
+                        f.issues
+                            .iter()
+                            .any(|i| !matches!(i.kind, "empty" | "excluded"))
+                    })
+                {
+                    if original {
+                        return fail("storageOriginalPresent");
+                    }
+                    return Err(first);
+                }
+                self.report = Some(report.clone());
+                Ok(Preview::Recover(report))
+            }
+        }
+    }
+
     pub(crate) fn diagnose(
         &mut self,
         s: &Storage,
@@ -574,7 +681,7 @@ impl Session {
         // both journals via the normal independent choice protocol.
         let path = &plan.library.path;
         let preview = || {
-            if active.is_none() && !s.resolving() && !s.offline()? {
+            if active.is_none() && s.origins.is_none() && !s.offline()? {
                 let legacy = s.legacy.as_ref().ok_or_else(changed)?;
                 Storage::choice_preview(legacy, &s.preferred)?.preview_selection(path, None)
             } else {

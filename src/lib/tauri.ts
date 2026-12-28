@@ -36,7 +36,7 @@ export interface LibrarySelection {
   identity: string[]; digest: string;
   folders: number; watching: number; versions: number; points: number; notes: number; latest: number | null;
 }
-export const previewLibrary = (chosen: string) => invoke<LibrarySelection>('preview_library', { chosen });
+export const previewLibrary = (chosen: string) => invoke<LibrarySelection | RecoveryReport>('preview_library', { chosen });
 export const selectLibrary = (plan: LibrarySelection) => invoke<void>('select_library', { plan });
 export interface RecoveryProject {
   id: number; name: string; path: string; archived: boolean; scanComplete: boolean; complete: boolean;
@@ -62,7 +62,7 @@ export interface StoragePlan {
 }
 export const storageReady = () => invoke<StorageNotice | null>('storage_ready');
 export const storageQuit = () => invoke<void>('storage_quit');
-export const storagePaths = () => invoke<{ preferred: string; legacy: string | null }>('storage_paths');
+export const storagePaths = () => invoke<{ preferred: string }>('storage_paths');
 export const storageLocation = () => invoke<{ path: string; default: boolean }>('storage_location');
 export const previewStorage = (chosen: string | null) => invoke<StoragePlan>('preview_storage', { chosen });
 export const migrateStorage = (plan: StoragePlan) => invoke<void>('migrate_storage', { plan });

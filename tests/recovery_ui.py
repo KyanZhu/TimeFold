@@ -6,8 +6,8 @@ RECOVERY = r"""
 const previous = window.__TAURI_INTERNALS__.invoke;
 window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
   const value = await previous(cmd, args);
-  if (cmd === 'diagnose_library' && window.locked) throw 'storageLocked';
-  if (cmd === 'diagnose_library') return {
+  if (cmd === 'preview_library' && window.locked) throw 'storageLocked';
+  if (cmd === 'preview_library' && !window.healthy) return {
     token:'review', source:'D:\\TimeFold\\data', issues:[],
     isolation:window.isolate?'storageWalIndexAbsent':null,
     folders:['Research','Design','Drafts'].map((name,i)=>({
@@ -44,7 +44,10 @@ def verify(browser, zh):
     expect(page.get_by_role("textbox")).to_have_value("storageWalIndexAbsent TFW1 w=16512 s=-1 p=4096 i=-1 f=4 c=4 b=0")
     screenshot(page, f"recovery-first-{lang}")
     dialog = page.get_by_role("alertdialog")
-    diagnose = page.get_by_role("button", name="只读诊断原库" if zh else "Diagnose original library")
+    page.evaluate("window.fail=null")
+    diagnose = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
+    expect(diagnose).to_have_count(1)
+    expect(page.get_by_role("button",name="只读诊断" if zh else "Diagnose")).to_have_count(0)
     cancel = dialog.get_by_role("button", name="取消" if zh else "Cancel", exact=True)
     next_step = dialog.get_by_role("button", name="选择保存位置并预览" if zh else "Choose destination and preview")
     confirm = dialog.get_by_role("button", name="确认创建新库" if zh else "Create verified library")
@@ -87,7 +90,7 @@ def verify(browser, zh):
     expect(dialog).to_contain_text("历史完整性未知" if zh else "History integrity unknown")
     next_step.click()
     dialog.get_by_role("button", name="确认抢救到隔离目录" if zh else "Export isolated evidence").click()
-    expect(dialog).to_contain_text("已导出隔离内容" if zh else "Isolated content exported")
+    expect(dialog).to_contain_text("无法启用为数据库" if zh else "cannot be opened as a database")
     expect(dialog.get_by_role("button")).to_have_count(1)
     screenshot(page, f"recovery-evidence-{lang}")
     assert not page.evaluate("calls.some(c=>c.cmd==='select_library')")
@@ -95,24 +98,25 @@ def verify(browser, zh):
     page.locator("main nav").get_by_text("存储空间" if zh else "Storage", exact=True).click()
     pick = page.get_by_role("button", name="选择已有数据库" if zh else "Select existing database")
     alert = page.get_by_role("alert")
-    page.evaluate("window.fail='storageChooseRoot';window.pick=target.path='E:/offline'")
+    page.evaluate("window.fail='storageEvidenceOnly'")
     pick.click()
-    expect(alert).to_contain_text("data 子目录" if zh else "data subfolder")
-    screenshot(page, f"moved-parent-{lang}")
-    page.evaluate("window.fail='storageForeignControl';window.pick=target.path='E:/offline/data'")
+    expect(alert).to_contain_text("隔离导出" if zh else "isolated export")
+    page.evaluate("window.fail=null;window.healthy=true")
+    for path in ["E:/offline","E:/offline/data"]:
+        page.evaluate("p=>window.pick=target.path=p",path)
+        pick.click()
+        expect(dialog.get_by_role("radio")).to_have_count(0)
+        expect(dialog).to_contain_text(path)
+        cancel.click()
+    page.evaluate("window.healthy=false;window.locked=true")
     pick.click()
-    expect(alert).to_have_count(1)
-    expect(alert).to_contain_text("无法直接接管" if zh else "cannot be opened directly")
-    screenshot(page, f"moved-data-{lang}")
-    retry = page.get_by_role("button", name="只读诊断所选库" if zh else "Diagnose selected library (read-only)")
-    page.evaluate("window.locked=true")
-    retry.click()
     expect(alert).to_have_count(1)
     expect(alert).to_contain_text("系统托盘" if zh else "system tray")
     page.evaluate("window.locked=false")
-    retry.click()
+    pick.click()
     expect(dialog.get_by_role("radio")).to_have_count(3)
-    assert page.evaluate("calls.filter(c=>c.cmd==='diagnose_library').at(-1).args.chosen") == "E:/offline/data"
+    assert page.evaluate("calls.filter(c=>c.cmd==='preview_library').at(-1).args.chosen") == "E:/offline/data"
+    assert not page.evaluate("calls.some(c=>c.cmd==='diagnose_library')")
     cancel.click()
     expect(alert).to_have_count(0)
     assert not page.evaluate("calls.some(c=>['select_library','recover_library'].includes(c.cmd))")

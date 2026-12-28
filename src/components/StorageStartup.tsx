@@ -14,7 +14,7 @@ export function StorageStartup({ failure, notice, onContinue }: {
   const [restricted, setRestricted] = useState(false);
   const [preferred, setPreferred] = useState('');
   const [busy, setBusy] = useState(false);
-  const [message, ...locations] = failure?.split('\n') ?? [];
+  const [message] = failure?.split('\n') ?? [];
   const [code, reason] = message?.split(':') ?? [];
   const conflict = code === 'storageConflict';
   const records = code === 'storageRecordsInvalid';
@@ -54,16 +54,10 @@ export function StorageStartup({ failure, notice, onContinue }: {
             : notice.selection ? tr(notice.error ? 'selectionRetry' : 'selectionKeep')
             : notice.error ? tr('migrationRetry') : tr('migrationKeep')}
         </p>
-        {conflict && locations.length > 0 && <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer">{tr('storageConflictPaths')}</summary>
-          <ul className="space-y-2 pt-2 select-text break-all font-mono">
-            {[...new Set(locations)].map(path => <li key={path}>{path}</li>)}
-          </ul>
-        </details>}
         {!conflict && !detail?.diagnostic && (failure || notice?.error) && <p className="text-xs break-words select-text text-destructive">
           {detail?.message || notice?.error}
         </p>}
-        {failure && !records && <SelectLibrary recovery conflict={conflict} onBusy={setBusy}
+        {failure && !records && <SelectLibrary conflict={conflict} onBusy={setBusy}
           initialError={conflict ? reason : detail?.diagnostic ? failure : undefined} />}
         {failure && <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={() => {

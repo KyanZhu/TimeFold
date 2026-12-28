@@ -139,8 +139,7 @@ fn offline_drive_can_reconnect_relocated_library_without_recreating_source() {
     let moved = local.join("moved");
     fs::rename(&custom, &moved).unwrap();
     assert!(Storage::discover(&old, &local).is_err());
-    let (control, preferred) = Storage::locations(&local).unwrap();
-    let mut s = Storage::recovery(&control, &preferred).unwrap();
+    let mut s = Storage::diagnosis_context(&old, &local).unwrap();
     let plan = s.preview_selection(&moved, None).unwrap();
     s.queue_selection(plan, None).unwrap();
     let detached = local.join("offline-again");
@@ -148,7 +147,7 @@ fn offline_drive_can_reconnect_relocated_library_without_recreating_source() {
     assert!(Storage::discover(&old, &local).is_err());
     assert!(!moved.exists() && !custom.exists());
     fs::rename(detached, &moved).unwrap();
-    let mut s = Storage::recovery(&control, &preferred).unwrap();
+    let mut s = Storage::diagnosis_context(&old, &local).unwrap();
     let plan = s.preview_selection(&moved, None).unwrap();
     s.queue_selection(plan, None).unwrap();
     let (s, db, notice) = Storage::discover(&old, &local).unwrap();

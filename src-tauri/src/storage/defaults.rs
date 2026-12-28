@@ -32,16 +32,6 @@ impl Storage {
         Ok((storage, db, notice))
     }
 
-    pub(super) fn startup_selection(legacy: &Path, local: &Path) -> Result<Self> {
-        let (control, preferred) = Self::locations(local)?;
-        if control == choice_dir(&preferred) {
-            return Self::choice_preview(legacy, &preferred);
-        }
-        let mut storage = Self::recovery(&control, &preferred)?;
-        storage.legacy = Some(legacy.into());
-        Ok(storage)
-    }
-
     pub(super) fn locations(local: &Path) -> Result<(PathBuf, PathBuf)> {
         // Match the spelling used by canonicalized, previously selected
         // libraries, even when only the parent exists (e.g. timeFOLD).

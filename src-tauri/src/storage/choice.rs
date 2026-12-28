@@ -173,6 +173,7 @@ impl Storage {
             seq,
             origins: Some(Box::new(origins)),
             history: vec![],
+            controller: None,
             incomplete: vec![],
             record: Record {
                 active,

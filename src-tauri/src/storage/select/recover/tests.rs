@@ -111,7 +111,8 @@ fn three_projects_cancel_all_complete_and_manual_then_reopen_twice_and_export() 
         let before = tree(&fx.local);
         let mut session = Session::default();
         let report = fx.audit(&mut session);
-        assert!(Storage::startup_selection(&fx.old, &fx.local).is_err());
+        // The current library cannot be made its own switch target.
+        assert!(fx.storage.preview_selection(&fx.source, None).is_err());
         assert_eq!(
             report
                 .folders
@@ -478,9 +479,8 @@ fn settings_recovery_preserves_current_unselected_and_all_original_bytes() {
     let watch = current.join("watch");
     fs::create_dir(&watch).unwrap();
     repo::insert_folder(&db, watch.to_str().unwrap(), "current", &Default::default()).unwrap();
-    // The other controller prevents switching directly. Diagnosis may
-    // inspect an independently validated, closed copy without changing it.
-    assert!(storage.preview_selection(&fx.source, Some(&db)).is_err());
+    // A verified, closed installation can also be selected in place.
+    assert!(storage.preview_selection(&fx.source, Some(&db)).is_ok());
     let mut session = Session::default();
     let original = tree(&fx.source);
     let mut report = session
@@ -610,7 +610,7 @@ fn single_frame_recycled_tail_isolated_even_with_matching_frame_counts() {
 }
 
 #[test]
-fn moved_installation_requires_independent_recovery_from_parent_or_data() {
+fn moved_installation_supports_direct_selection_and_independent_recovery() {
     let fx = Fixture::new();
     let moved = fx.local.join("TimeFold-tmp");
     fs::rename(fx.local.join("TimeFold"), &moved).unwrap();
@@ -619,13 +619,16 @@ fn moved_installation_requires_independent_recovery_from_parent_or_data() {
     let before = tree(&fx.local);
     let mut session = Session::default();
     assert!(Storage::read(&root).is_err());
-    for (path, key) in [
-        (&moved, "storageChooseRoot"),
-        (&root, "storageForeignControl"),
-    ] {
-        let error = storage.preview_selection(path, Some(&db)).unwrap_err();
-        assert_eq!(selection_error(error).to_string(), key);
+    let mut selections = vec![];
+    for chosen in [&moved, &root] {
+        let Preview::Switch(plan) = session.choose(&storage, Some(&db), chosen).unwrap() else {
+            panic!()
+        };
+        assert_eq!(plan.activation().path, root);
+        selections.push(plan);
+        assert_eq!(tree(&fx.local), before);
     }
+    assert_eq!(selections[0], selections[1]);
     for chosen in [&moved, &root] {
         let report = session
             .diagnose(&storage, Some(&db), Some(chosen.clone()))
@@ -663,6 +666,10 @@ fn moved_installation_requires_independent_recovery_from_parent_or_data() {
     let mut modified = bytes.clone();
     modified.push(b' ');
     fs::write(&pin, modified).unwrap();
+    let mut checked = Storage::diagnosis_context(&fx.old, &fx.local).unwrap();
+    assert!(checked
+        .queue_selection(*selections.pop().unwrap(), Some(&db))
+        .is_err());
     assert!(session.execute(&storage, Some(&db), &plan.token).is_err());
     assert!(!plan.library.path.exists());
     fs::write(&pin, b"{}").unwrap();
@@ -812,7 +819,10 @@ async fn offline_copy_can_switch_without_the_old_drive_or_live_files() {
         let (mut current, db, _) = Storage::discover(&legacy, &pc).unwrap();
         let before = tree(&pc.join("TimeFold"));
         let mut session = Session::default();
-        assert!(current.preview_selection(&chosen, Some(&db)).is_err());
+        let Preview::Switch(direct) = session.choose(&current, Some(&db), &chosen).unwrap() else {
+            panic!()
+        };
+        assert_eq!(direct.activation().path, incoming.join("data"));
         let report = session.diagnose(&current, Some(&db), Some(chosen)).unwrap();
         assert!(report.isolation.is_none());
         assert_eq!(report.folders.iter().filter(|f| f.complete).count(), 3);
@@ -908,5 +918,367 @@ async fn offline_copy_can_switch_without_the_old_drive_or_live_files() {
             assert!(!fx.source.exists());
             println!("parent={pick_parent} boot={boot}: 6 version exports, 3 points, notes and empty directories verified, unrelated files and both originals unchanged");
         }
+    }
+}
+
+#[cfg(windows)]
+fn leave_log(db: Connection, kind: &str) {
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA synchronous=NORMAL",
+    )
+    .unwrap();
+    if kind == "uncertain" {
+        repo::set_setting(&db, "cycle", "0").unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        for n in [32, 31, 30, 4] {
+            for i in 1..=n {
+                repo::set_setting(&db, "cycle", &i.to_string()).unwrap();
+            }
+            if n > 4 {
+                db.execute_batch("PRAGMA wal_checkpoint(FULL)").unwrap();
+            }
+        }
+    } else {
+        db.execute_batch("UPDATE snapshots SET note='newest'")
+            .unwrap();
+        if kind == "empty" {
+            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        }
+    }
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_selection_matrix() {
+    for default in [true, false] {
+        for kind in ["closed", "empty", "committed", "uncertain", "held"] {
+            let fx = Fixture::new();
+            let root = if default {
+                fx.source.clone()
+            } else {
+                let custom = fx.local.join("independent");
+                fs::create_dir(&custom).unwrap();
+                for name in ["db.sqlite", "cas"] {
+                    fs::rename(fx.source.join(name), custom.join(name)).unwrap();
+                }
+                custom
+            };
+            let pc = fx.local.join("new");
+            let (mut current, db, _) = Storage::discover(&fx.old, &pc).unwrap();
+            let held = (kind == "held").then(|| fs::File::open(root.join("db.sqlite")).unwrap());
+            if !matches!(kind, "closed" | "held") {
+                leave_log(existing(&root).unwrap(), kind);
+            }
+            let before = tree(&root);
+            let mut session = Session::default();
+            let result = session.choose(&current, Some(&db), &root);
+            assert_eq!(tree(&root), before);
+            println!("default={default} input={kind}");
+            if held.is_some() {
+                assert_eq!(result.err().unwrap().to_string(), "storageLocked");
+                continue;
+            }
+            if kind == "uncertain" {
+                let Preview::Recover(r) = result.unwrap() else {
+                    panic!()
+                };
+                assert!(r.isolation.unwrap().starts_with("storageWalTailUnproven"));
+                assert!(r.folders.iter().all(|f| !f.complete));
+                continue;
+            }
+            let Preview::Switch(plan) = result.unwrap() else {
+                panic!()
+            };
+            let target = plan.activation().clone();
+            assert_eq!(target.path == root, kind == "closed");
+            if kind != "closed" {
+                assert_eq!(target.path.parent(), root.parent());
+                assert!(plan.wal.as_ref().unwrap().bytes > 0);
+            }
+            assert_eq!((plan.versions, plan.points, plan.notes), (6, 3, 15));
+            current.queue_selection(*plan, Some(&db)).unwrap();
+            drop(db);
+            for _ in 0..2 {
+                let (s, c, _) = Storage::discover(&fx.old, &pc).unwrap();
+                assert_eq!(s.record.active, target);
+                let cas = CasStore::managed(target.clone());
+                let note = if kind == "closed" {
+                    "version note"
+                } else {
+                    "newest"
+                };
+                assert_eq!(
+                    c.query_row("SELECT COUNT(*) FROM snapshots WHERE note=?", [note], |r| r
+                        .get::<_, usize>(0))
+                        .unwrap(),
+                    6
+                );
+                for id in 1..=3 {
+                    let f = repo::get_folder(&c, id).unwrap().unwrap();
+                    assert_eq!((f.active, f.paused), (id != 2, id != 2));
+                    let timeline =
+                        serde_json::to_value(folder::timeline(&c, &cas, id).unwrap()).unwrap();
+                    assert_eq!(timeline["points"][0]["note"], "point note");
+                }
+            }
+            if kind != "closed" {
+                assert_eq!(tree(&root), before);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_legacy_history_from_settings_and_failed_startup() {
+    for interrupted in [true, false] {
+        for parent in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let local = paths::directory(tmp.path()).unwrap();
+            let legacy = local.join("other");
+            let project = local.join("namesake");
+            fs::create_dir_all(project.join("sub/empty")).unwrap();
+            let (s, db, _) = Storage::discover(&legacy, &local).unwrap();
+            let cas = CasStore::managed(s.record.active.clone());
+            let f = repo::insert_folder(
+                &db,
+                project.to_str().unwrap(),
+                "project",
+                &Default::default(),
+            )
+            .unwrap();
+            for i in 0..57 {
+                let rel = format!("sub/{i}.txt");
+                let bytes = format!("fixture version {i}");
+                fs::write(project.join(&rel), bytes.as_bytes()).unwrap();
+                let h = cas
+                    .put_with_compression(bytes.as_bytes(), i % 2 == 0)
+                    .unwrap();
+                let file = repo::upsert_file(&db, f.id, &rel, false, Some(&h), 0).unwrap();
+                repo::increment_cas_ref(&db, &h, bytes.len() as i64).unwrap();
+                repo::insert_snapshot(&db, file.id, &h, bytes.len() as i64, 0, "manual").unwrap();
+            }
+            folder::capture_manual(&db, &cas, f.id, Some("demo"))
+                .unwrap()
+                .unwrap();
+            assert!(!crate::watcher::scan::is_complete(&db, &f).unwrap());
+            drop(db);
+            let expected = tree(&project);
+            fs::rename(&project, local.join("saved")).unwrap();
+            fs::create_dir(&project).unwrap();
+            fs::write(project.join("other"), "unrelated").unwrap();
+            let unrelated = tree(&project);
+            let source = local.join("renamed");
+            fs::rename(local.join("TimeFold"), &source).unwrap();
+            let root = source.join("data");
+            let frozen = tree(&source);
+            let (mut current, db, _) = Storage::discover(&legacy, &local).unwrap();
+            let active = if interrupted {
+                leave_log(db, "uncertain");
+                assert!(Storage::discover(&legacy, &local)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .starts_with("storageWalTailUnproven"));
+                current = Storage::diagnosis_context(&legacy, &local).unwrap();
+                None
+            } else {
+                Some(db)
+            };
+            let mut session = Session::default();
+            let chosen = if parent { &source } else { &root };
+            if interrupted {
+                let Preview::Recover(r) = session
+                    .choose(&current, None, &current.record.active.path)
+                    .unwrap()
+                else {
+                    panic!()
+                };
+                assert!(r.isolation.unwrap().starts_with("storageWalTailUnproven"));
+                session.cancel(&r.token);
+            }
+            let before = tree(&current.record.active.path);
+            let Preview::Switch(plan) = session.choose(&current, active.as_ref(), chosen).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(plan.activation().path, root);
+            assert_eq!(plan.activation().id, s.record.active.id);
+            assert_eq!((plan.versions, plan.points), (57, 1));
+            assert_eq!(tree(&source), frozen);
+            assert_eq!(tree(&current.record.active.path), before);
+            current.queue_selection(*plan, active.as_ref()).unwrap();
+            drop(active);
+            for boot in 1..=2 {
+                let (new, c, notice) = Storage::discover(&legacy, &local).unwrap();
+                assert_eq!(new.record.active.path, root);
+                assert_eq!(new.record.active.id, s.record.active.id);
+                assert!(notice.as_ref().is_none_or(|n| n.error.is_none()));
+                assert!(repo::get_folder(&c, f.id).unwrap().unwrap().paused);
+                let cas = CasStore::managed(new.record.active.clone());
+                let out = local.join(format!("export{boot}"));
+                fs::create_dir(&out).unwrap();
+                let req = folder::Request {
+                    folder_id: f.id,
+                    point_id: 1,
+                    destination: Some(out.display().to_string()),
+                };
+                let p = folder::preview(&c, &cas, &req).unwrap();
+                folder::restore(&c, &cas, &req, &p.token, false).unwrap();
+                assert_eq!(tree(&out), expected);
+                assert_eq!(tree(&project), unrelated);
+                println!("blocked={interrupted} parent={parent} boot={boot} original path and id, paused, 57 files and empty directory verified");
+            }
+            let after = tree(&source);
+            for (p, v) in frozen {
+                if !p.ends_with("db.sqlite") {
+                    assert_eq!(after[&p], v);
+                }
+            }
+            if interrupted {
+                for (p, v) in before {
+                    assert_eq!(tree(&current.record.active.path)[&p], v);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_selection_routes_damage_and_rejects_isolated_output() {
+    let fx = Fixture::new();
+    let (storage, db, _) = Storage::discover(&fx.old, &fx.local.join("current")).unwrap();
+    let mut session = Session::default();
+    let broken = hex::encode(Sha256::digest(b"folder 3"));
+    CasStore::new(fx.source.join("cas"))
+        .remove(&broken)
+        .unwrap();
+    let before = tree(&fx.source);
+    for ids in [vec![], vec![1, 2], vec![3], vec![1, 2, 3]] {
+        let Preview::Recover(r) = session.choose(&storage, Some(&db), &fx.source).unwrap() else {
+            panic!()
+        };
+        assert!(r.isolation.is_none());
+        assert_eq!(r.folders.iter().filter(|f| f.complete).count(), 2);
+        if ids.is_empty() {
+            session.cancel(&r.token);
+            continue;
+        }
+        let plan = session
+            .prepare(
+                &storage,
+                Some(&db),
+                r.token,
+                fx.local.clone(),
+                ids.iter().copied().collect(),
+            )
+            .unwrap();
+        let selection = session
+            .execute(&storage, Some(&db), &plan.token)
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!(
+            selection.versions,
+            ids.iter()
+                .map(|&id| if id == 3 { 1 } else { 2 })
+                .sum::<i64>()
+        );
+        let clone = existing(&plan.library.path).unwrap();
+        assert_eq!(
+            clone
+                .query_row("SELECT count(*) FROM folders", [], |row| row
+                    .get::<_, usize>(0))
+                .unwrap(),
+            ids.len()
+        );
+        assert_eq!(tree(&fx.source), before);
+    }
+    let evidence = fx.local.join("out/TimeFold-evidence-example");
+    fs::create_dir_all(evidence.join("objects")).unwrap();
+    fs::write(evidence.join("history-unknown.json"), "{}").unwrap();
+    for path in [&*evidence, evidence.parent().unwrap()] {
+        assert_eq!(
+            session
+                .choose(&storage, Some(&db), path)
+                .err()
+                .unwrap()
+                .to_string(),
+            "storageEvidenceOnly"
+        );
+    }
+}
+
+#[test]
+fn direct_controller_change_blocks_before_activation_and_on_later_boot() {
+    for published in [true, false] {
+        let fx = Fixture::new();
+        let pc = fx.local.join("machine-b");
+        let (mut current, db, _) = Storage::discover(&fx.old, &pc).unwrap();
+        let mut session = Session::default();
+        let choice = choice_dir(&fx.source);
+        fs::create_dir(&choice).unwrap();
+        assert_eq!(
+            session
+                .choose(&current, Some(&db), &fx.source)
+                .err()
+                .unwrap()
+                .to_string(),
+            "storageForeignControl"
+        );
+        fs::remove_dir(&choice).unwrap();
+        let Preview::Switch(plan) = session.choose(&current, Some(&db), &fx.source).unwrap() else {
+            panic!()
+        };
+        current.queue_selection(*plan, Some(&db)).unwrap();
+        drop(db);
+        if published {
+            drop(Storage::discover(&fx.old, &pc).unwrap());
+        }
+        let pin = receipts(&fx.source).join("000000000000.json");
+        let mut bytes = fs::read(&pin).unwrap();
+        bytes.push(b' ');
+        fs::write(&pin, bytes).unwrap();
+        let before = tree(&fx.source);
+        if published {
+            assert!(Storage::discover(&fx.old, &pc).is_err());
+        } else {
+            let (s, _, n) = Storage::discover(&fx.old, &pc).unwrap();
+            assert!(n.unwrap().error.is_some());
+            assert_eq!(s.record.active, current.record.active);
+        }
+        assert_eq!(tree(&fx.source), before);
+    }
+}
+
+#[test]
+fn direct_reconnect_after_second_offline_rename() {
+    let fx = Fixture::new();
+    let pc = fx.local.join("machine-b");
+    let (mut current, db, _) = Storage::discover(&fx.old, &pc).unwrap();
+    let mut session = Session::default();
+    let Preview::Switch(plan) = session.choose(&current, Some(&db), &fx.source).unwrap() else {
+        panic!()
+    };
+    current.queue_selection(*plan, Some(&db)).unwrap();
+    drop(db);
+    drop(Storage::discover(&fx.old, &pc).unwrap());
+    let renamed = fx.local.join("elsewhere");
+    fs::rename(fx.local.join("TimeFold"), &renamed).unwrap();
+    assert!(Storage::discover(&fx.old, &pc).is_err());
+    let mut failed = Storage::diagnosis_context(&fx.old, &pc).unwrap();
+    let Preview::Switch(plan) = session.choose(&failed, None, &renamed).unwrap() else {
+        panic!()
+    };
+    failed.queue_selection(*plan, None).unwrap();
+    for _ in 0..2 {
+        let (s, _, _) = Storage::discover(&fx.old, &pc).unwrap();
+        assert_eq!(s.record.active.path, renamed.join("data"));
+        assert_eq!(s.record.active.id, fx.storage.record.active.id);
     }
 }
