@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { HardDrive } from 'lucide-react';
 import { tr } from '@/lib/i18n';
 import { storagePaths, storageQuit, type StorageNotice } from '@/lib/tauri';
-import { SelectLibrary, selectionProblem } from './settings/SelectLibrary';
+import { SelectLibrary } from './settings/SelectLibrary';
+import { selectionProblem } from './settings/LibraryDiagnostic';
 import { Button } from './ui/Button';
 
 export function StorageStartup({ failure, notice, onContinue }: {

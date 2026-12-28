@@ -12,7 +12,7 @@ pub(super) struct Snapshot {
     _guards: Vec<fs::File>,
 }
 
-fn guard(path: &Path) -> Result<fs::File> {
+pub(super) fn guard(path: &Path) -> Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -71,6 +71,10 @@ pub(in crate::storage) fn check_closed_wal(root: &Path) -> Result<()> {
 }
 
 pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
+    reader(_storage, root, false)
+}
+
+pub(super) fn reader(_storage: &Storage, root: &Path, diagnosis: bool) -> Result<Snapshot> {
     let db = guard(&root.join("db.sqlite"))?;
     let (wal, shm) = sidecars(root)?;
     if wal {
@@ -80,7 +84,7 @@ pub(super) fn open(_storage: &Storage, root: &Path) -> Result<Snapshot> {
         #[cfg(not(windows))]
         return fail(JOURNAL);
     }
-    if db.metadata()?.permissions().readonly() {
+    if !diagnosis && db.metadata()?.permissions().readonly() {
         return fail(ACCESS);
     }
     let mut uri = tauri::Url::from_file_path(root.join("db.sqlite"))
@@ -118,10 +122,71 @@ fn copy_input(input: &mut fs::File, path: &Path) -> Result<Vec<u8>> {
 
 #[cfg(windows)]
 fn isolated(storage: Option<&Storage>, root: &Path, db: fs::File, shm: bool) -> Result<Snapshot> {
-    let mut inputs = vec![
-        ("db.sqlite", db),
-        ("db.sqlite-wal", guard(&root.join("db.sqlite-wal"))?),
-    ];
+    let (conn, scratch, mut inputs, fingerprints) = private_copy(storage, root, db, true, shm)?;
+    let (pair, index) = inputs.split_at_mut(2);
+    wal::check(
+        &conn,
+        scratch.path(),
+        pair,
+        index.first_mut().map(|(_, f)| f),
+    )?;
+    Ok(Snapshot {
+        conn,
+        fingerprints,
+        _scratch: Some(scratch),
+        _guards: inputs.into_iter().map(|(_, f)| f).collect(),
+    })
+}
+
+// Only the evidence exporter can use this second, independent scratch copy.
+// No selection or startup path can receive an unproven snapshot.
+#[cfg(windows)]
+pub(super) fn evidence(storage: &Storage, root: &Path) -> Result<Snapshot> {
+    let db = guard(&root.join("db.sqlite"))?;
+    let (wal, shm) = match sidecars(root) {
+        Err(AppError::Other(e)) if e == ORPHAN => (false, true),
+        Ok((false, _)) => return fail(REPLACED),
+        result => result?,
+    };
+    let (conn, scratch, inputs, fingerprints) = private_copy(Some(storage), root, db, wal, shm)?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE;")?;
+    if wal {
+        let (busy, frames, copied): (i64, i64, i64) =
+            conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+        if busy != 0 || frames < 0 || frames != copied {
+            return fail(JOURNAL);
+        }
+    }
+    Ok(Snapshot {
+        conn,
+        fingerprints,
+        _scratch: Some(scratch),
+        _guards: inputs.into_iter().map(|(_, f)| f).collect(),
+    })
+}
+
+#[cfg(windows)]
+type Scratch = (
+    Connection,
+    tempfile::TempDir,
+    Vec<(&'static str, fs::File)>,
+    Vec<(String, String, String)>,
+);
+
+#[cfg(windows)]
+fn private_copy(
+    storage: Option<&Storage>,
+    root: &Path,
+    db: fs::File,
+    wal: bool,
+    shm: bool,
+) -> Result<Scratch> {
+    let mut inputs = vec![("db.sqlite", db)];
+    if wal {
+        inputs.push(("db.sqlite-wal", guard(&root.join("db.sqlite-wal"))?));
+    }
     if shm {
         inputs.push(("db.sqlite-shm", guard(&root.join("db.sqlite-shm"))?));
     }
@@ -153,13 +218,5 @@ fn isolated(storage: Option<&Storage>, root: &Path, db: fs::File, shm: bool) -> 
             hex::encode(hash),
         ));
     }
-    let conn = existing(dir)?;
-    let (pair, index) = inputs.split_at_mut(2);
-    wal::check(&conn, dir, pair, index.first_mut().map(|(_, f)| f))?;
-    Ok(Snapshot {
-        conn,
-        fingerprints,
-        _scratch: Some(scratch),
-        _guards: inputs.into_iter().map(|(_, f)| f).collect(),
-    })
+    Ok((existing(dir)?, scratch, inputs, fingerprints))
 }

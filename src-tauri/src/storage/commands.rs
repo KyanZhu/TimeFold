@@ -194,11 +194,84 @@ pub async fn preview_library(app: AppHandle, chosen: PathBuf) -> Response<Select
 pub async fn select_library(app: AppHandle, plan: Selection) -> Response<()> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let session = handle.state::<Mutex<RecoverySession>>();
+        let mut session = session.try_lock().map_err(|_| "storageLocked")?;
+        if session.approved_choice(&plan)
+            && handle.try_state::<AppState>().is_none()
+            && matches!(handle.state::<Startup>().0.get(), Some(Err(_)))
+        {
+            let (legacy, local) = storage_roots()?;
+            let (_, preferred) = Storage::locations(&local)?;
+            return session
+                .queue_choice(&legacy, &preferred, plan)
+                .map_err(select::conflict_error);
+        }
         selection_storage(&handle, |s, c| s.queue_selection(plan, c))
     })
     .await
     .map_err(|e| e.to_string())??;
     restart_app(app);
+    Ok(())
+}
+
+async fn recovery_action<T: Send + 'static>(
+    app: AppHandle,
+    action: impl FnOnce(&mut RecoverySession, &Storage, Option<&Connection>) -> Result<T>
+        + Send
+        + 'static,
+) -> Response<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = app.state::<Mutex<RecoverySession>>();
+        let mut session = session.try_lock().map_err(|_| "storageLocked")?;
+        if app.try_state::<AppState>().is_some() {
+            return selection_storage(&app, |s, c| action(&mut session, s, c));
+        }
+        if !matches!(app.state::<Startup>().0.get(), Some(Err(_))) {
+            return Err(CHANGED.to_owned());
+        }
+        let (legacy, local) = storage_roots()?;
+        let s = Storage::diagnosis_context(&legacy, &local)?;
+        action(&mut session, &s, None).map_err(String::from)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn diagnose_library(
+    app: AppHandle,
+    chosen: Option<PathBuf>,
+) -> Response<select::recover::Report> {
+    recovery_action(app, move |r, s, c| r.diagnose(s, c, chosen)).await
+}
+
+#[tauri::command]
+pub(crate) async fn preview_recovery(
+    app: AppHandle,
+    token: String,
+    parent: PathBuf,
+    ids: std::collections::BTreeSet<i64>,
+) -> Response<select::recover::Destination> {
+    recovery_action(app, move |r, s, c| r.prepare(s, c, token, parent, ids)).await
+}
+
+#[tauri::command]
+pub(crate) async fn recover_library(
+    app: AppHandle,
+    token: String,
+) -> Response<select::recover::Outcome> {
+    recovery_action(app, move |r, s, c| r.execute(s, c, &token)).await
+}
+
+#[tauri::command]
+pub(crate) fn cancel_recovery(
+    session: State<Mutex<RecoverySession>>,
+    token: String,
+) -> Response<()> {
+    session
+        .try_lock()
+        .map_err(|_| "storageLocked")?
+        .cancel(&token);
     Ok(())
 }
 

@@ -103,7 +103,7 @@ impl Storage {
         AppError::Other(message)
     }
 
-    fn read_choice(legacy: &Path, preferred: &Path) -> Result<Option<Self>> {
+    pub(super) fn read_choice(legacy: &Path, preferred: &Path) -> Result<Option<Self>> {
         let dir = choice_dir(preferred);
         paths::check_components(&dir)?;
         let mut storage = Self::read_log(&dir, true)?;

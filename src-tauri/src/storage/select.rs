@@ -2,6 +2,7 @@
 //! copy may be activated when the original has a WAL.
 use super::*;
 mod snapshot;
+pub(crate) mod recover;
 #[cfg(windows)]
 pub(super) use snapshot::check_closed_wal;
 
@@ -159,10 +160,11 @@ impl Storage {
     pub(super) fn for_recovery(self) -> Result<Self> {
         let storage = self;
         storage.receipts_match(false)?;
-        if storage.record.phase != Phase::Ready || !storage.offline()? {
-            return fail(
-                "Restore the original drive and storage records first / 请先恢复原磁盘与存储记录",
-            );
+        if storage.record.phase != Phase::Ready {
+            return fail("storageOperationPending");
+        }
+        if !storage.offline()? {
+            return fail("storageOriginalPresent");
         }
         Ok(storage)
     }

@@ -38,6 +38,23 @@ export interface LibrarySelection {
 }
 export const previewLibrary = (chosen: string) => invoke<LibrarySelection>('preview_library', { chosen });
 export const selectLibrary = (plan: LibrarySelection) => invoke<void>('select_library', { plan });
+export interface RecoveryProject {
+  id: number; name: string; path: string; archived: boolean; scanComplete: boolean; complete: boolean;
+  versions: number[]; points: number[];
+  issues: { kind: string; id: number; detail: string }[];
+}
+export interface RecoveryReport {
+  token: string; source: string; isolation: string | null; issues: string[]; folders: RecoveryProject[];
+}
+export interface RecoveryDestination {
+  token: string; library: Library; ids: number[]; bytes: number; free: number;
+}
+export const diagnoseLibrary = (chosen: string | null) => invoke<RecoveryReport>('diagnose_library', { chosen });
+export const previewRecovery = (token: string, parent: string, ids: number[]) =>
+  invoke<RecoveryDestination>('preview_recovery', { token, parent, ids });
+export const cancelRecovery = (token: string) => invoke<void>('cancel_recovery', { token });
+export const recoverLibrary = (token: string) =>
+  invoke<{ selection: LibrarySelection | null; switchError: string | null }>('recover_library', { token });
 export interface StorageNotice { selection: boolean; source: string; target: string; error: string | null }
 export interface StoragePlan {
   source: string; sourceId: string; target: string; id: string; directoryId: string;

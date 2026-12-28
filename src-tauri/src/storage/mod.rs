@@ -22,6 +22,7 @@ pub(crate) mod restart;
 mod select;
 mod transfer;
 pub use select::Selection;
+pub(crate) use select::recover::Session as RecoverySession;
 #[cfg(test)]
 mod select_tests;
 pub use commands::*;

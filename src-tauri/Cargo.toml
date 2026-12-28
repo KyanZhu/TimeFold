@@ -33,7 +33,7 @@ tauri-plugin-dialog = "2"
 notify = "6"
 notify-debouncer-full = "0.3"
 
-rusqlite = { version = "0.31", features = ["bundled", "backup"] }
+rusqlite = { version = "0.31", features = ["bundled", "backup", "serialize"] }
 uuid = { version = "1", features = ["v4"] }
 
 sha2 = "0.10"

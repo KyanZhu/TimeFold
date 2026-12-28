@@ -4,6 +4,8 @@ import { locale, tr } from '@/lib/i18n';
 import { pickFolder, previewLibrary, selectLibrary, type LibrarySelection } from '@/lib/tauri';
 import { Button } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
+import { Diagnostic } from './LibraryDiagnostic';
+import { Recovery } from './Recovery';
 
 interface Props {
   disabled?: boolean;
@@ -14,53 +16,12 @@ interface Props {
   onBusy?: (value: boolean) => void;
 }
 
-const problems = [
-  'storageRecordsInvalid', 'storageMarkerMissing', 'storageOperationPending', 'storageOverlap',
-  'storageLocked', 'storageIncompatible', 'storageRootMissing', 'storageSelectionChanged',
-  'storageAccessDenied', 'storageCopySpace', 'storageWalUnverified', 'storageRollbackJournal',
-  'storageWalMissing', 'storageDatabaseInvalid',
-  'storageWalIndexSize', 'storageWalIndexHeader', 'storageWalIndexCommit',
-  'storageWalIndexAbsent', 'storageWalIndexBlank',
-  'storageWalIndexSplit', 'storageWalIndexResidual', 'storageWalIndexEndian',
-  'storageWalIndexVersion', 'storageWalIndexUninitialized', 'storageWalIndexRebuild', 'storageWalIndexMap',
-  'storageWalCheckpoint', 'storageWalFrameSize', 'storageWalNoCommit',
-  'storageWalCurrentTail', 'storageWalTailUnproven',
-  'storageVerificationFailed',
-] as const;
-
-export function selectionProblem(error: string, conflict = false) {
-  const [code, detail, ...extra] = error.split('|');
-  const key = problems.find(value => value === code);
-  const counters = key?.startsWith('storageWal') && !extra.length && detail
-    ? /^TFW1 w=\d+ s=-?\d+ p=\d+ i=-?\d+ f=(-?\d+) c=(-?\d+) b=(-?\d+)$/.exec(detail) : null;
-  const diagnostic = counters ? key + ' ' + detail : '';
-  const inspection = counters && key?.startsWith('storageWalIndex') && Number(counters[1]) > 0
-    && counters[1] === counters[2] && counters[3] === '0' ? tr('walIndexInspection', counters[1]) : '';
-  return {
-    message: key ? tr(key) : conflict ? tr('storageVerificationFailed') : error,
-    diagnostic,
-    inspection,
-  };
-}
-
 export function SelectLibrary({ disabled, recovery, conflict, legacy, initialError, onBusy }: Props) {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<LibrarySelection>();
-  const [error, setError] = useState(initialError ?? '');
+  const [error, setError] = useState('');
+  const [first, setFirst] = useState(initialError);
   const lastFolder = useRef<string>();
-  const { message, diagnostic, inspection } = selectionProblem(error, conflict);
-  const [copied, setCopied] = useState(false);
-  const diagnosticText = useRef<HTMLInputElement>(null);
-
-  async function copyDiagnostic() {
-    try {
-      await navigator.clipboard.writeText(diagnostic);
-      setCopied(true);
-    } catch {
-      diagnosticText.current?.select();
-    }
-  }
-
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!plan) return;
@@ -82,7 +43,6 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
     onBusy?.(value);
   }
   async function preview(retry?: string) {
-    setCopied(false);
     working(true);
     setError('');
     lastFolder.current = undefined;
@@ -93,6 +53,7 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
         setPlan(await previewLibrary(path));
       }
     } catch (e) {
+      setFirst(old => old || String(e));
       setError(String(e));
     } finally {
       working(false);
@@ -112,6 +73,7 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
 
   return (
     <div className="space-y-2">
+      {first && <Diagnostic key={first} error={first} conflict={conflict} />}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void preview()} disabled={disabled || busy}>
           <Database size={14} />{tr('selectLibrary')}
@@ -123,15 +85,9 @@ export function SelectLibrary({ disabled, recovery, conflict, legacy, initialErr
       {legacy && <p className="text-xs text-muted-foreground select-text break-all font-mono">{legacy}</p>}
       {!conflict && <p className="text-xs leading-relaxed text-muted-foreground">{tr(recovery ? 'selectionRecovery' : 'selectionDetail')}</p>}
       {busy && !plan && <p role="status" className="text-xs">{tr('selectionChecking')}</p>}
-      {error && <p role="alert" className="text-xs text-destructive break-all select-text">{tr('selectionError', message)}</p>}
-      {diagnostic && <div className="space-y-1">
-        {inspection && <p className="text-xs text-muted-foreground select-text">{inspection}</p>}
-        <input ref={diagnosticText} readOnly value={diagnostic} aria-label={tr('walDiagnostic')}
-          className="w-full font-mono text-xs bg-transparent select-text" onFocus={e => e.currentTarget.select()} />
-        <Button size="sm" onClick={() => void copyDiagnostic()}>
-          {tr(copied ? 'walDiagnosticCopied' : 'walDiagnostic')}
-        </Button>
-      </div>}
+      {error && error !== first && <Diagnostic key={error} error={error} conflict={conflict} />}
+      <Recovery original={recovery && !conflict} retry={error ? lastFolder.current : undefined}
+        disabled={disabled || busy} onBusy={working} onSelect={setPlan} />
       {error && lastFolder.current && <Button size="sm" disabled={disabled || busy} onClick={() => void preview(lastFolder.current)}>
         {tr('selectionRetryPreview')}
       </Button>}

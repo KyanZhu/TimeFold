@@ -15,6 +15,19 @@ use crate::{
 pub use restore::{preview, restore, Preview, Request};
 use rusqlite::{params, Connection, OptionalExtension};
 pub(crate) use scan::plain;
+pub(crate) fn safe_relative(path: &str) -> bool {
+    path.split('/').all(scan::safe_name)
+}
+
+pub(crate) fn recovery_manifest(
+    db: &Connection, folder: i64, point: i64,
+) -> Result<(bool, Vec<(String, u64)>), AppError> {
+    let (_, _, tree) = manifest(db, folder, point, true)?;
+    let complete = tree.complete();
+    let objects = tree.entries.into_values()
+        .filter_map(|e| e.hash.map(|h| (h, e.size))).collect();
+    Ok((complete, objects))
+}
 use scan::{directory, scan};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

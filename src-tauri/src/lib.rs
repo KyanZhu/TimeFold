@@ -54,6 +54,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .manage(storage::Startup::default())
+        .manage(Mutex::new(storage::RecoverySession::default()))
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--hidden") {
                 return;
@@ -202,6 +203,10 @@ pub fn run() {
             storage::preview_storage,
             storage::migrate_storage,
             storage::preview_library,
+            storage::diagnose_library,
+            storage::preview_recovery,
+            storage::cancel_recovery,
+            storage::recover_library,
             storage::select_library,
             storage::storage_quit,
             commands::dev::run_qa_suite,
